@@ -1,6 +1,6 @@
 // VOIDWARDEN — The Ninth Cartography.
 // A space exploration game about routes: fuel, gravity, drift and the
-// discipline of writing down what you found. Five sectors, ninety sites,
+// discipline of writing down what you found. Five sectors, ninety-four sites,
 // five Star Keys, one gate that only opens for a finished chart.
 
 import { clamp, dist, angleTo, turnToward, fmt, romanNumeral } from './rng.js';
@@ -864,13 +864,166 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// ---------- screenshot staging (?shot=cover|survey|station|chart) ----------
+// ---------- screenshot staging (?shot=combat|gate|station|chart|cover|survey) ----------
 // Real renders of the real game, posed at its best moments — the same
-// courtesy every maker extends a cover shot.
+// courtesy every maker extends a cover shot. Action frames first: a named
+// threat, its distance, its counter, all legible in one glance.
+function completeSectorsBefore(index) {
+  for (let i = 0; i < index; i++) {
+    for (const site of game.world.sectors[i].sites) { site.discovered = true; site.surveyed = true; }
+  }
+}
+
 function stageShot(name) {
   game.mode = 'play';
   hideOverlays();
-  if (name === 'cover') {
+  if (name === 'combat') {
+    // Choir of Ice: guardians object to the relic run. Ship mid-burn,
+    // bolts both ways, every drone named and ranged on screen.
+    enterSector(3, false);
+    completeSectorsBefore(3);
+    game.keys = 3;
+    const sites = sector().sites;
+    sites.forEach((site, index) => {
+      if (index % 5 !== 4) site.discovered = true;
+      if (index % 3 === 0) site.surveyed = true;
+    });
+    const planet = sites.filter((site) => site.kind === 'planet')
+      .sort((a, b) => b.radius - a.radius)[0];
+    planet.discovered = true;
+    planet.surveyed = true;
+    planet.ringed = true;
+    planet.radius = 78;
+    const moon = sites.find((site) => site.kind === 'moon');
+    moon.discovered = true; moon.surveyed = true;
+    moon.x = planet.x - 470; moon.y = planet.y - 235;
+    const rocks = sites.find((site) => site.kind === 'asteroid');
+    rocks.discovered = true;
+    rocks.x = planet.x + 250; rocks.y = planet.y + 275;
+    const derelict = sites.find((site) => site.kind === 'derelict');
+    derelict.discovered = true;
+    derelict.x = planet.x - 505; derelict.y = planet.y + 115;
+    const relic = sites.find((site) => site.kind === 'relic');
+    relic.discovered = true;
+    game.ship.x = planet.x - 215;
+    game.ship.y = planet.y + 150;
+    game.ship.vx = 150;
+    game.ship.vy = -105;
+    game.ship.angle = Math.atan2(-105, 150);
+    game.ship.thrust = 0.95;
+    game.ship.hurtTimer = 1.4;
+    game.autopilot = true;
+    game.selectedId = relic.id;
+    game.fuel = 57; game.maxFuel = 170;
+    game.hull = 71; game.maxHull = 130;
+    game.supplies = 44; game.ore = 16; game.data = 28;
+    game.credits = 842; game.sol = 14; game.cargoCap = 65;
+    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 1, laser: 2 };
+    const sx = game.ship.x, sy = game.ship.y;
+    const aimAt = (x, y) => Math.atan2(sy - y, sx - x);
+    game.drones = [
+      { x: sx + 335, y: sy - 165, vx: -60, vy: 45, angle: aimAt(sx + 335, sy - 165), hp: 8, seed: 0.4, fireTimer: 0.9 },
+      { x: sx + 485, y: sy + 55, vx: -45, vy: -30, angle: aimAt(sx + 485, sy + 55), hp: 6, seed: 1.7, fireTimer: 1.3 },
+      { x: sx - 255, y: sy - 195, vx: 55, vy: 40, angle: aimAt(sx - 255, sy - 195), hp: 5, seed: 3.1, fireTimer: 1.1 },
+      { x: sx + 840, y: sy - 520, vx: -30, vy: 55, angle: aimAt(sx + 840, sy - 520), hp: 6, seed: 4.6, fireTimer: 1.6 },
+    ];
+    const bolt = (x, y, tx, ty, friendly, speed) => {
+      const a = Math.atan2(ty - y, tx - x);
+      return { x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, friendly, life: 1.1 };
+    };
+    game.bolts = [
+      bolt(sx + 60, sy - 42, sx + 335, sy - 165, true, 760),
+      bolt(sx + 130, sy - 74, sx + 335, sy - 165, true, 760),
+      bolt(sx + 205, sy - 108, sx + 335, sy - 165, true, 760),
+      bolt(sx + 280, sy - 138, sx, sy, false, 520),
+      bolt(sx + 400, sy + 42, sx, sy, false, 520),
+      bolt(sx - 185, sy - 152, sx, sy, false, 520),
+    ];
+    burst(sx + 335, sy - 165, '#ff7d9c', 26, 190);
+    burst(sx, sy, '#ff7d9c', 18, 170);
+    burst(rocks.x, rocks.y, '#ffb37d', 16, 140);
+    game.floaters.push(
+      { x: sx - 120, y: sy + 95, text: '+35 credits salvage', color: '#ffd97a', life: 1.7 },
+      { x: moon.x, y: moon.y - moon.radius - 30, text: '✦ CHARTED', color: '#7dffd4', life: 1.7 },
+    );
+    game.scanPulse = { x: sx, y: sy, r: 130, max: 920, found: 2 };
+    game.log = [
+      { sol: 14, title: 'Rogue drone down', detail: '+35 credits of warm salvage', tone: 'good' },
+      { sol: 14, title: 'Entered Choir of Ice', detail: 'Frozen harmonics · thin supplies, deep data', tone: 'good' },
+      { sol: 13, title: 'Star Key 3 of 5 recovered', detail: 'Relic of the Ember Crown', tone: 'good' },
+      { sol: 12, title: 'The Listening Dark', detail: 'Followed the echo, hull scarred', tone: '' },
+      { sol: 11, title: 'Survey data sold', detail: '+364 credits — the chart grows', tone: 'good' },
+    ];
+    toast('⚠ Rogue drones inbound', 'Guardians of the Ice Choir relic — F fires the pulse cannon.');
+  } else if (name === 'gate') {
+    // The Ninth Approach: five keys aboard, the Gate listening, its
+    // guardians named and ranged around the portal.
+    enterSector(4, false);
+    completeSectorsBefore(4);
+    game.keys = 5;
+    const sites = sector().sites;
+    sites.forEach((site, index) => {
+      site.discovered = true;
+      if (index % 4 !== 3) site.surveyed = true;
+    });
+    const ninth = sites.find((site) => site.kind === 'ninth');
+    const relic = sites.find((site) => site.kind === 'relic');
+    relic.surveyed = true;
+    relic.x = ninth.x - 460;
+    relic.y = ninth.y - 40;
+    const planet = sites.filter((site) => site.kind === 'planet')
+      .sort((a, b) => b.radius - a.radius)[0];
+    planet.ringed = true;
+    planet.radius = 72;
+    planet.x = ninth.x - 575;
+    planet.y = ninth.y + 265;
+    const anomaly = sites.find((site) => site.kind === 'anomaly');
+    anomaly.x = ninth.x + 120;
+    anomaly.y = ninth.y + 210;
+    game.ship.x = ninth.x - 305;
+    game.ship.y = ninth.y + 180;
+    game.ship.vx = 42;
+    game.ship.vy = -27;
+    game.ship.angle = Math.atan2(-88, 135);
+    game.ship.thrust = 0.9;
+    game.autopilot = true;
+    game.selectedId = ninth.id;
+    game.fuel = 66; game.maxFuel = 205;
+    game.hull = 104; game.maxHull = 160;
+    game.supplies = 58; game.ore = 9; game.data = 34;
+    game.credits = 1475; game.sol = 19; game.cargoCap = 90;
+    game.upgrades = { engine: 3, scanner: 3, tanks: 3, plating: 2, cargo: 2, laser: 2 };
+    const sx = game.ship.x, sy = game.ship.y;
+    const aimAt = (x, y) => Math.atan2(sy - y, sx - x);
+    game.drones = [
+      { x: ninth.x - 520, y: ninth.y - 170, vx: -35, vy: 40, angle: aimAt(ninth.x - 520, ninth.y - 170), hp: 7, seed: 0.9, fireTimer: 1.2 },
+      { x: ninth.x + 250, y: ninth.y + 120, vx: -50, vy: 25, angle: aimAt(ninth.x + 250, ninth.y + 120), hp: 8, seed: 2.2, fireTimer: 1.5 },
+      { x: sx - 270, y: sy - 60, vx: 60, vy: 35, angle: aimAt(sx - 270, sy - 60), hp: 7, seed: 5.1, fireTimer: 1.4 },
+    ];
+    const bolt = (x, y, tx, ty, friendly, speed) => {
+      const a = Math.atan2(ty - y, tx - x);
+      return { x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, friendly, life: 1.1 };
+    };
+    game.bolts = [
+      bolt(sx + 150, sy - 30, ninth.x + 250, ninth.y + 120, true, 760),
+      bolt(sx + 260, sy - 52, ninth.x + 250, ninth.y + 120, true, 760),
+      bolt(ninth.x - 472, ninth.y - 140, sx, sy, false, 520),
+      bolt(sx - 215, sy - 48, sx, sy, false, 520),
+    ];
+    burst(ninth.x, ninth.y, '#ffe97d', 42, 230);
+    burst(relic.x, relic.y, '#ffe97d', 30, 190);
+    burst(ninth.x + 250, ninth.y + 120, '#ff7d9c', 20, 180);
+    game.floaters.push(
+      { x: sx - 40, y: sy + 105, text: '+35 credits salvage', color: '#ffd97a', life: 1.7 },
+    );
+    game.log = [
+      { sol: 19, title: 'Star Key 5 of 5 recovered', detail: 'Relic of the Ninth Cartographer', tone: 'good' },
+      { sol: 18, title: 'Entered The Ninth Approach', detail: 'The charts end here · the Gate is listening', tone: 'good' },
+      { sol: 18, title: 'Rogue drone down', detail: '+35 credits of warm salvage', tone: 'good' },
+      { sol: 17, title: 'Deep Scanner rank 3', detail: '+130 scan range per rank', tone: 'good' },
+    ];
+    toast('◆ Star Key 5 of 5', 'All five keys sing together. Enter the Ninth Gate.');
+  } else if (name === 'cover') {
     const sites = sector().sites;
     for (const site of sites) site.discovered = true;
     const planet = sites.find((site) => site.kind === 'planet' && site.ringed)
@@ -932,45 +1085,55 @@ function stageShot(name) {
     ];
     toast(`✦ ${planet.name} charted`, DISCOVERY_LINES[0]);
   } else if (name === 'station') {
-    enterSector(1, false);
+    enterSector(2, false);
     game.drones = [];
-    game.keys = 1;
-    for (const s of game.world.sectors[0].sites) { s.discovered = true; s.surveyed = true; }
+    completeSectorsBefore(2);
+    game.keys = 2;
     const station = sector().sites.find((site) => site.kind === 'station');
     sector().sites.forEach((site, index) => {
-      if (index % 2 === 0) site.discovered = true;
-      if (index % 3 === 0) site.surveyed = true;
+      if (index % 5 !== 4) site.discovered = true;
+      if (index % 2 === 0) site.surveyed = true;
     });
     game.ship.x = station.x + 190;
     game.ship.y = station.y - 120;
     game.ship.angle = 2.4;
     game.selectedId = station.id;
-    game.fuel = 41; game.hull = 73; game.supplies = 38;
-    game.ore = 18; game.data = 22; game.credits = 640; game.sol = 7;
-    game.upgrades = { engine: 1, scanner: 2, tanks: 1, plating: 0, cargo: 1, laser: 0 };
-    game.cargoCap = 65;
-    game.maxFuel = 135;
+    game.fuel = 52; game.maxFuel = 170;
+    game.hull = 88; game.maxHull = 130;
+    game.supplies = 41;
+    game.ore = 24; game.data = 31; game.credits = 1180; game.sol = 12;
+    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 2, laser: 1 };
+    game.cargoCap = 90;
     game.log = [
-      { sol: 7, title: `Docked at ${station.name}`, detail: 'Trade, refit, depart', tone: '' },
-      { sol: 6, title: 'Survey data sold', detail: '+286 credits — the chart grows', tone: 'good' },
-      { sol: 6, title: 'Rogue drone down', detail: '+35 credits of warm salvage', tone: 'good' },
+      { sol: 12, title: 'Survey data sold', detail: '+403 credits — the chart grows', tone: 'good' },
+      { sol: 11, title: 'Star Key 2 of 5 recovered', detail: 'Relic of the Vesper Bell', tone: 'good' },
+      { sol: 11, title: 'Rogue drone down', detail: '+35 credits of warm salvage', tone: 'good' },
+      { sol: 10, title: 'Entered The Ember Shoals', detail: 'Hot dust, bright rocks', tone: 'good' },
     ];
     dockAt(station);
   } else if (name === 'chart') {
-    enterSector(2, false);
-    game.keys = 2;
-    game.world.sectors.forEach((s, index) => {
-      s.sites.forEach((site, siteIndex) => {
-        if (index < 2 || siteIndex % 2 === 0) site.discovered = true;
-        if (index < 2) site.surveyed = true;
-      });
+    enterSector(3, false);
+    game.drones = [];
+    completeSectorsBefore(3);
+    game.keys = 3;
+    sector().sites.forEach((site, index) => {
+      if (index % 6 !== 5) site.discovered = true;
+      if (index % 2 === 0) site.surveyed = true;
     });
-    game.fuel = 88; game.hull = 96; game.supplies = 71;
-    game.ore = 6; game.data = 18; game.credits = 905; game.sol = 11;
+    game.ship.x = WORLD.width / 2 - 240;
+    game.ship.y = WORLD.height / 2 + 160;
+    game.ship.angle = -0.6;
+    game.fuel = 121; game.maxFuel = 170;
+    game.hull = 112; game.maxHull = 130;
+    game.supplies = 63;
+    game.ore = 12; game.data = 27; game.credits = 1020; game.sol = 15;
+    game.cargoCap = 65;
+    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 1, laser: 2 };
     game.log = [
-      { sol: 11, title: 'Entered The Ember Shoals', detail: 'Hot dust, bright rocks', tone: 'good' },
-      { sol: 10, title: 'Star Key 2 of 5 recovered', detail: 'Relic of the Vesper Bell', tone: 'good' },
-      { sol: 9, title: 'Deep Scanner rank 2', detail: '+130 scan range per rank', tone: 'good' },
+      { sol: 15, title: 'Entered Choir of Ice', detail: 'Frozen harmonics · thin supplies, deep data', tone: 'good' },
+      { sol: 14, title: 'Star Key 3 of 5 recovered', detail: 'Relic of the Ember Crown', tone: 'good' },
+      { sol: 13, title: 'Deep Scanner rank 2', detail: '+130 scan range per rank', tone: 'good' },
+      { sol: 12, title: 'Survey data sold', detail: '+403 credits — the chart grows', tone: 'good' },
     ];
     game.mode = 'chart';
     renderChartLegend(game);

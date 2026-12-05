@@ -157,8 +157,8 @@ button.primary {
 .cargo-grid div { text-align: center; border: 1px solid var(--line); border-radius: 9px; padding: 3px 2px; background: rgba(10, 30, 52, 0.6); }
 .cargo-grid span { display: block; font-size: 8.5px; letter-spacing: 0.18em; color: var(--faint); font-weight: 700; }
 .cargo-grid strong { font-size: 14px; color: var(--ink); }
-#objective-list { list-style: none; font-size: 11.5px; line-height: 1.3; }
-#objective-list li { padding: 1.5px 0 1.5px 20px; position: relative; color: #c9dfef; }
+#objective-list { list-style: none; font-size: 12px; line-height: 1.45; }
+#objective-list li { padding: 2.5px 0 2.5px 20px; position: relative; color: #c9dfef; }
 #objective-list li::before { content: "◇"; position: absolute; left: 2px; color: var(--gold); }
 #objective-list li.done { color: var(--faint); text-decoration: line-through; }
 #objective-list li.done::before { content: "◆"; color: var(--teal); }

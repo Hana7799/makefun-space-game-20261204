@@ -6,20 +6,25 @@
 
 **VOIDWARDEN — The Ninth Cartography.** A space exploration game about routes:
 fuel, gravity, drift, and the discipline of writing down what you found. Chart
-five lost sectors and ninety sites, survey ringed planets, mine the bright
+five lost sectors and ninety-four sites, survey ringed planets, mine the bright
 rocks, salvage quiet derelicts, bargain at lonely stations, outfly rogue
 drones, recover five Star Keys — and wake the Ninth Gate.
 
 - **5 sectors**, each with its own palette, hazards and economy: The Lantern
   Shallows, Vesper Reach, The Ember Shoals, Choir of Ice, The Ninth Approach.
-- **90 sites**: planets, moons, stations, derelicts, anomalies, asteroid
-  fields, relics, warp gates — every one named, logged, and worth reaching.
+- **94 sites**: 25 planets, 15 moons, 9 stations, 15 asteroid fields,
+  10 derelicts, 10 anomalies, 5 relics, 4 warp gates and the Ninth Gate —
+  every one named, logged, and worth reaching.
 - **Real navigation**: thrust and drift, planet gravity that bends a course
   for free, scan pulses that resolve unknown signals, click-to-plot courses
   with an autopilot that brakes on arrival.
 - **An economy that bites**: fuel, hull, supplies, ore, survey data, credits,
-  cargo space, six upgrade tracks with four ranks each, rescue tows for the
+  cargo space, **6 upgrade tracks × 4 ranks** (Ion Sails, Deep Scanner, Long
+  Tanks, Warden Plating, Wide Hold, Harvest Laser), rescue tows for the
   careless, and a discovery log that remembers everything.
+- **Rogue drones** guard the rich sectors — 0 in the Shallows, 5 at the Gate —
+  named and ranged on screen with the counter that stops them. Five choice
+  events hide in the anomalies and derelicts.
 - **Synthesized sound**, zero assets, zero network: every tone is drawn live
   with WebAudio, every planet is painted by code.
 

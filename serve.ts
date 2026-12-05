@@ -33,5 +33,5 @@ createServer(async (request, response) => {
     response.end('not found');
   }
 }).listen(port, () => {
-  console.log(`VOIDWARDEN at http://localhost:${port}/  (shots: ?shot=cover|survey|station|chart)`);
+  console.log(`VOIDWARDEN at http://localhost:${port}/  (shots: ?shot=combat|gate|station|chart)`);
 });

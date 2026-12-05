@@ -25,8 +25,8 @@ function drawNebulae(ctx, sector, camera, view) {
     const y = blob.y - camera.y * 0.55;
     if (x < -blob.r || y < -blob.r || x > view.w + blob.r || y > view.h + blob.r) continue;
     const gradient = ctx.createRadialGradient(x, y, 0, x, y, blob.r);
-    gradient.addColorStop(0, sector.nebula[blob.tone] + '55');
-    gradient.addColorStop(0.6, sector.nebula[blob.tone] + '26');
+    gradient.addColorStop(0, sector.nebula[blob.tone] + '72');
+    gradient.addColorStop(0.6, sector.nebula[blob.tone] + '3d');
     gradient.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = gradient;
     ctx.fillRect(x - blob.r, y - blob.r, blob.r * 2, blob.r * 2);
@@ -344,7 +344,7 @@ export function drawShip(ctx, ship, time) {
   ctx.save();
   ctx.translate(ship.x, ship.y);
   ctx.rotate(ship.angle);
-  ctx.scale(1.18, 1.18);
+  ctx.scale(1.34, 1.34);
   if (ship.thrust > 0.03) {
     const flame = (26 + ship.thrust * 34) * (0.85 + Math.random() * 0.3);
     const gradient = ctx.createLinearGradient(-16, 0, -16 - flame, 0);
@@ -392,6 +392,7 @@ function drawDrone(ctx, drone, time) {
   ctx.save();
   ctx.translate(drone.x, drone.y);
   ctx.rotate(drone.angle);
+  ctx.scale(1.3, 1.3);
   ctx.fillStyle = '#3a1420';
   ctx.strokeStyle = '#ff7d9c';
   ctx.lineWidth = 2;
@@ -400,6 +401,52 @@ function drawDrone(ctx, drone, time) {
   ctx.closePath(); ctx.fill(); ctx.stroke();
   circle(ctx, 4, 0, 4.5, Math.sin(time * 6 + drone.seed * 9) > 0 ? '#ff4d6e' : '#8a2438');
   ctx.restore();
+}
+
+// Threat callouts: a rogue drone in reach is named, ranged and answered
+// on screen — distance in km, hull pips, and the counter that stops it.
+function drawThreatCallouts(ctx, game, camera, view, time) {
+  for (const drone of game.drones) {
+    const distance = dist(drone.x, drone.y, game.ship.x, game.ship.y);
+    if (distance > 780) continue;
+    const x = drone.x - camera.x;
+    const y = drone.y - camera.y;
+    if (x < -160 || y < -120 || x > view.w + 160 || y > view.h + 120) continue;
+    // Targeting brackets.
+    const bracket = 34 + Math.sin(time * 5 + drone.seed * 9) * 2.5;
+    ctx.strokeStyle = 'rgba(255,77,110,0.9)';
+    ctx.lineWidth = 2.2;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      ctx.beginPath();
+      ctx.moveTo(x + sx * bracket, y + sy * bracket - sy * 11);
+      ctx.lineTo(x + sx * bracket, y + sy * bracket);
+      ctx.lineTo(x + sx * bracket - sx * 11, y + sy * bracket);
+      ctx.stroke();
+    }
+    // Label plate above the drone.
+    const inRange = distance <= 460;
+    const line1 = `⚠ ROGUE DRONE · ${Math.round(distance / 10)} km`;
+    const line2 = inRange ? 'IN FIRING RANGE · F = PULSE CANNON' : 'CLOSING · OUTRUN IT OR TURN AND FIRE';
+    const pips = '●'.repeat(Math.max(0, Math.ceil(drone.hp)));
+    ctx.font = '800 13px "Avenir Next", sans-serif';
+    const plateW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width * 0.82) + 24;
+    const plateX = clamp(x, plateW / 2 + 6, view.w - plateW / 2 - 6);
+    const plateY = Math.max(6, y - bracket - 52);
+    // Never hide a plate under the minimap (top-right chart card).
+    if (plateX + plateW / 2 > view.w - 216 && plateY < 158) continue;
+    ctx.fillStyle = 'rgba(30,4,14,0.82)';
+    ctx.strokeStyle = 'rgba(255,77,110,0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(plateX - plateW / 2, plateY, plateW, 40, 8);
+    ctx.fill(); ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd9e2';
+    ctx.fillText(line1, plateX, plateY + 16);
+    ctx.font = '700 9.5px "Avenir Next", sans-serif';
+    ctx.fillStyle = inRange ? '#ff8fab' : '#c9a3b0';
+    ctx.fillText(`${line2}  ${pips}`, plateX, plateY + 31);
+  }
 }
 
 function drawMinimap(ctx, game, view) {
@@ -507,6 +554,12 @@ export function drawScene(ctx, game, time) {
   }
 
   for (const bolt of game.bolts) {
+    ctx.strokeStyle = bolt.friendly ? 'rgba(125,255,212,0.35)' : 'rgba(255,125,156,0.35)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(bolt.x - camera.x, bolt.y - camera.y);
+    ctx.lineTo(bolt.x - bolt.vx * 0.045 - camera.x, bolt.y - bolt.vy * 0.045 - camera.y);
+    ctx.stroke();
     ctx.strokeStyle = bolt.friendly ? '#7dffd4' : '#ff7d9c';
     ctx.lineWidth = 3.4;
     ctx.beginPath();
@@ -523,6 +576,7 @@ export function drawScene(ctx, game, time) {
   for (const drone of game.drones) {
     drawDrone(ctx, { ...drone, x: drone.x - camera.x, y: drone.y - camera.y }, time);
   }
+  drawThreatCallouts(ctx, game, camera, view, time);
   drawShip(ctx, { ...game.ship, x: game.ship.x - camera.x, y: game.ship.y - camera.y }, time);
 
   // Floating gains.
@@ -540,7 +594,7 @@ export function drawScene(ctx, game, time) {
   // Vignette.
   const vignette = ctx.createRadialGradient(view.w / 2, view.h / 2, view.h * 0.42, view.w / 2, view.h / 2, view.h * 0.95);
   vignette.addColorStop(0, 'rgba(0,0,0,0)');
-  vignette.addColorStop(1, 'rgba(0,0,0,0.42)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.32)');
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, view.w, view.h);
 }
