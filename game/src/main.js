@@ -1,0 +1,996 @@
+// VOIDWARDEN — The Ninth Cartography.
+// A space exploration game about routes: fuel, gravity, drift and the
+// discipline of writing down what you found. Five sectors, ninety sites,
+// five Star Keys, one gate that only opens for a finished chart.
+
+import { clamp, dist, angleTo, turnToward, fmt, romanNumeral } from './rng.js';
+import { WORLD, SITE_KINDS, DISCOVERY_LINES, EVENT_DECK, UPGRADES } from './catalog.js';
+import { generateWorld, nearestSite } from './world.js';
+import { drawScene, drawChart, makeCamera } from './render.js';
+import {
+  logEntry, toast, renderHud, renderLog, setPrompt,
+  showOverlay, hideOverlays, renderStation, renderEvent, renderChartLegend,
+} from './hud.js';
+import { SoundBoard } from './audio.js';
+
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+const chartCanvas = document.getElementById('chart-canvas');
+const chartCtx = chartCanvas.getContext('2d');
+const params = new URLSearchParams(location.search);
+const sound = new SoundBoard();
+
+const game = {
+  world: generateWorld(Number(params.get('seed')) || 20261204),
+  sectorIndex: 0,
+  mode: 'start',
+  paused: false,
+  time: 0,
+  sol: 1,
+  solTimer: 0,
+  ship: { x: 620, y: WORLD.height - 620, vx: 26, vy: -14, angle: -0.7, thrust: 0, hurtTimer: 0 },
+  camera: { x: 0, y: 0 },
+  keys: 0,
+  credits: 240,
+  fuel: 100, maxFuel: 100,
+  hull: 100, maxHull: 100,
+  supplies: 60,
+  ore: 0, data: 0, cargoCap: 40,
+  upgrades: { engine: 0, scanner: 0, tanks: 0, plating: 0, cargo: 0, laser: 0 },
+  selectedId: null,
+  waypoint: null,
+  autopilot: false,
+  drones: [],
+  bolts: [],
+  particles: [],
+  floaters: [],
+  scanPulse: null,
+  scanCooldown: 0,
+  cannonCooldown: 0,
+  log: [],
+  dockedAt: null,
+  eventSite: null,
+  stats: { surveyed: 0, mined: 0, salvaged: 0, dronesDown: 0, scans: 0, distance: 0 },
+};
+window.voidwarden = game;
+
+const sector = () => game.world.sectors[game.sectorIndex];
+const scannerRange = () => 640 + game.upgrades.scanner * 140;
+const thrustPower = () => 300 * (1 + game.upgrades.engine * 0.18);
+const topSpeed = () => 355 * (1 + game.upgrades.engine * 0.14);
+
+function resizeCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(640, Math.round(rect.width));
+  canvas.height = Math.max(420, Math.round(rect.height));
+}
+window.addEventListener('resize', resizeCanvas);
+
+function burst(x, y, color, count = 18, speed = 130) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const velocity = (0.3 + Math.random() * 0.7) * speed;
+    game.particles.push({
+      x, y, vx: Math.cos(angle) * velocity, vy: Math.sin(angle) * velocity,
+      r: 1.6 + Math.random() * 2.8, color, life: 0.9, maxLife: 0.9,
+    });
+  }
+}
+
+function floater(x, y, text, color = '#ffd97a') {
+  game.floaters.push({ x, y, text, color, life: 1.7 });
+}
+
+function gainCargo(kind, amount, site) {
+  const room = Math.max(0, game.cargoCap - game.ore - game.data);
+  const taken = Math.min(room, amount);
+  if (kind === 'ore') game.ore += taken; else game.data += taken;
+  if (taken > 0 && site) floater(site.x, site.y - site.radius - 26, `+${taken} ${kind}`, kind === 'ore' ? '#ffb37d' : '#7dffd4');
+  if (taken < amount) toast('Cargo hold full', 'Sell ore and data at a station to make room.');
+  return taken;
+}
+
+function damageHull(amount, reason) {
+  if (game.mode !== 'play') return;
+  game.hull = Math.max(0, game.hull - amount);
+  game.ship.hurtTimer = 0.8;
+  sound.hurt();
+  burst(game.ship.x, game.ship.y, '#ff7d9c', 16, 160);
+  if (game.hull <= 0) endExpedition(false, reason);
+}
+
+function spawnDrones() {
+  const definition = sector();
+  game.drones = [];
+  const anchors = definition.sites.filter((site) => ['relic', 'asteroid', 'derelict'].includes(site.kind));
+  for (let i = 0; i < definition.droneCount; i++) {
+    const anchor = anchors[i % anchors.length];
+    game.drones.push({
+      x: anchor.x + 190 + i * 60, y: anchor.y - 130 + i * 70,
+      vx: 0, vy: 0, angle: 0, hp: 3 + game.sectorIndex, seed: i * 1.37,
+      fireTimer: 1 + i * 0.4, anchorId: anchor.id,
+    });
+  }
+}
+
+function enterSector(index, announce = true) {
+  game.sectorIndex = index;
+  const home = sector().home;
+  game.ship.x = home.x + 230;
+  game.ship.y = home.y - 190;
+  game.ship.vx = 30;
+  game.ship.vy = -18;
+  game.selectedId = null;
+  game.waypoint = null;
+  game.autopilot = false;
+  game.bolts = [];
+  spawnDrones();
+  game.camera = makeCamera(canvas, game.ship);
+  if (announce) {
+    toast(`Sector ${romanNumeral(index + 1)} — ${sector().name}`, sector().note);
+    logEntry(game, `Entered ${sector().name}`, sector().note, 'good');
+    sound.gate();
+  }
+}
+
+function discover(site, quiet = false) {
+  if (site.discovered) return false;
+  site.discovered = true;
+  burst(site.x, site.y, SITE_KINDS[site.kind].color, 14, 100);
+  if (!quiet) {
+    logEntry(game, site.name, `${SITE_KINDS[site.kind].label.toLowerCase()} charted`, 'good');
+    floater(site.x, site.y - site.radius - 30, '✦ CHARTED', '#7dffd4');
+  }
+  return true;
+}
+
+function scan() {
+  if (game.mode !== 'play' || game.scanCooldown > 0) return;
+  if (game.fuel < 1.2) { toast('Not enough fuel to scan', 'Dock at a station or drift home.'); sound.denied(); return; }
+  game.fuel -= 1.2;
+  game.scanCooldown = 2.4;
+  game.stats.scans++;
+  game.scanPulse = { x: game.ship.x, y: game.ship.y, r: 12, max: scannerRange(), found: 0 };
+  sound.scan();
+}
+
+function selectSite(site) {
+  game.selectedId = site ? site.id : null;
+  game.waypoint = null;
+  if (site && !site.discovered && dist(game.ship.x, game.ship.y, site.x, site.y) < scannerRange()) {
+    discover(site);
+    sound.discover();
+  }
+}
+
+function nearestInteractable() {
+  const rangeFor = (site) => site.kind === 'station' ? WORLD.dockRange
+    : site.kind === 'planet' || site.kind === 'moon' ? site.radius + 105
+    : WORLD.interactRange;
+  const selected = sector().sites.find((site) => site.id === game.selectedId);
+  if (selected && dist(game.ship.x, game.ship.y, selected.x, selected.y) <= rangeFor(selected)) {
+    return selected;
+  }
+  const { site, distance } = nearestSite(game.world, game.sectorIndex, game.ship.x, game.ship.y);
+  if (!site) return null;
+  return distance <= rangeFor(site) ? site : null;
+}
+
+function openEvent(site) {
+  const event = EVENT_DECK[Math.floor(Math.random() * EVENT_DECK.length)];
+  game.eventSite = site;
+  game.mode = 'event';
+  renderEvent(event, (choice) => resolveEvent(choice, site));
+  showOverlay('overlay-event');
+}
+
+function resolveEvent(choice, site) {
+  hideOverlays();
+  game.mode = 'play';
+  const richness = site ? site.richness : 10;
+  switch (choice.effect) {
+    case 'echo':
+      gainCargo('data', richness + 8, site);
+      damageHull(7, 'The echoed coordinates led through a debris shear.');
+      logEntry(game, 'Followed the echo', `+${richness + 8} data, hull scarred`, 'good');
+      break;
+    case 'log':
+      gainCargo('data', 5, site);
+      game.fuel = Math.max(0, game.fuel - 3);
+      logEntry(game, 'Logged the anomaly', '+5 data');
+      break;
+    case 'clocks':
+      game.credits += 130 + richness * 6;
+      floater(site.x, site.y - 60, `+${130 + richness * 6} credits`);
+      sound.coin();
+      logEntry(game, 'Brass clocks salvaged', 'The minute they keep is not ours', 'good');
+      break;
+    case 'manifest':
+      gainCargo('data', richness, site);
+      logEntry(game, 'Manifest recovered', `+${richness} data`);
+      break;
+    case 'arrow': {
+      const richest = sector().sites.filter((s) => !s.discovered).sort((a, b) => b.richness - a.richness)[0];
+      if (richest) { discover(richest); selectSite(richest); toast('The arrow points true', richest.name); }
+      gainCargo('data', 4, site);
+      break;
+    }
+    case 'harvest':
+      gainCargo('ore', 9, site);
+      game.credits += 55;
+      sound.coin();
+      logEntry(game, 'Beacons harvested', '+9 ore, +55 credits');
+      break;
+    case 'trade':
+      game.supplies = Math.max(4, game.supplies - 14);
+      gainCargo('ore', 8, site);
+      gainCargo('data', 6, site);
+      logEntry(game, 'Traded with ourselves', 'The other Lantern kept the cat', 'good');
+      break;
+    case 'wave':
+      game.supplies = Math.max(4, game.supplies - 6);
+      game.hull = Math.min(game.maxHull, game.hull + 6);
+      logEntry(game, 'Waved at ourselves', 'Crew morale unreasonably high', 'good');
+      break;
+    case 'charts': {
+      let found = 0;
+      for (const candidate of sector().sites) if (discover(candidate, true)) found++;
+      logEntry(game, 'The cartographer\'s charts', `${found} sites charted at once`, 'good');
+      toast('Every signal named', `${sector().name} is fully charted.`);
+      sound.discover();
+      break;
+    }
+    case 'instruments':
+      game.credits += 95;
+      game.supplies = Math.max(4, game.supplies - 5);
+      sound.coin();
+      logEntry(game, 'Brass instruments taken', '+95 credits');
+      break;
+    default:
+      break;
+  }
+  if (site) { site.surveyed = true; site.depleted = true; }
+  renderHud(game);
+}
+
+function surveyPlanet(site) {
+  if (site.surveyed) {
+    toast(`${site.name} is already charted`, 'Its measure is in the log.');
+    return;
+  }
+  site.surveyed = true;
+  game.stats.surveyed++;
+  const dataGain = site.richness + (site.kind === 'planet' ? 5 : 2);
+  gainCargo('data', dataGain, site);
+  if (site.kind === 'planet' && Math.random() < 0.55) {
+    game.supplies = Math.min(100, game.supplies + 9);
+    floater(site.x, site.y - site.radius - 52, '+9 supplies', '#a8e6ff');
+  }
+  burst(site.x, site.y, '#7dffd4', 26, 150);
+  sound.discover();
+  const line = DISCOVERY_LINES[Math.floor(Math.random() * DISCOVERY_LINES.length)];
+  logEntry(game, `${site.name} surveyed`, `${site.trait}. +${dataGain} data`, 'good');
+  toast(`✦ ${site.name} charted`, line);
+  if (Math.random() < 0.2) setTimeout(() => { if (game.mode === 'play') openEvent(site); }, 650);
+}
+
+function mineAsteroid(site) {
+  if (site.depleted) { toast('The field is picked clean', 'Bright rocks elsewhere, Warden.'); return; }
+  site.minesLeft = (site.minesLeft ?? 2) - 1;
+  const yieldOre = Math.round((7 + site.richness) * (1 + game.upgrades.laser * 0.6));
+  gainCargo('ore', yieldOre, site);
+  game.stats.mined++;
+  burst(site.x, site.y, '#ffb37d', 22, 170);
+  sound.mine();
+  logEntry(game, `${site.name} mined`, `+${yieldOre} ore${site.minesLeft <= 0 ? ' · field depleted' : ''}`, 'good');
+  if (site.minesLeft <= 0) { site.depleted = true; site.surveyed = true; }
+  if (site.danger >= 3 && Math.random() < 0.4) damageHull(5, 'A bright rock objected to being harvested.');
+}
+
+function salvageDerelict(site) {
+  if (site.depleted) { toast('Nothing left but echoes', site.name); return; }
+  site.depleted = true;
+  site.surveyed = true;
+  game.stats.salvaged++;
+  const credits = 60 + site.richness * 7;
+  game.credits += credits;
+  gainCargo('data', Math.ceil(site.richness / 2), site);
+  floater(site.x, site.y - 56, `+${credits} credits`);
+  burst(site.x, site.y, '#ffc95e', 24, 150);
+  sound.coin();
+  logEntry(game, `${site.name} salvaged`, `+${credits} credits from a quiet hold`, 'good');
+  if (Math.random() < 0.45) setTimeout(() => { if (game.mode === 'play') openEvent(site); }, 650);
+}
+
+function recoverRelic(site) {
+  if (game.keys > game.sectorIndex) {
+    toast('The relic is quiet now', 'Its Star Key already rides with you.');
+    return;
+  }
+  site.surveyed = true;
+  game.keys++;
+  burst(site.x, site.y, '#ffe97d', 60, 240);
+  floater(site.x, site.y - 80, '◆ STAR KEY RECOVERED', '#ffe97d');
+  sound.key();
+  logEntry(game, `Star Key ${game.keys} of 5 recovered`, site.name, 'good');
+  toast(`◆ Star Key ${game.keys} of 5`, game.sectorIndex < 4
+    ? 'The warp gate will answer now. Chart more, or burn onward.'
+    : 'All five keys sing together. Enter the Ninth Gate.');
+  // Guardians wake for every key after the first sector.
+  if (game.sectorIndex > 0) {
+    for (let i = 0; i < 2; i++) {
+      game.drones.push({
+        x: site.x + (i ? 260 : -260), y: site.y + (i ? -160 : 160),
+        vx: 0, vy: 0, angle: 0, hp: 3 + game.sectorIndex, seed: i * 2.1, fireTimer: 1.4,
+      });
+    }
+  }
+}
+
+function transitGate(site) {
+  if (site.kind === 'ninth') {
+    if (game.keys >= 5) endExpedition(true);
+    else {
+      toast('The Ninth Gate is listening', `It wants five Star Keys. You carry ${game.keys}.`);
+      sound.denied();
+      logEntry(game, 'The Ninth Gate refused', `${game.keys}/5 keys presented`, 'bad');
+    }
+    return;
+  }
+  if (game.keys <= game.sectorIndex) {
+    toast('The gate stays dark', `Recover this sector's Star Key first (${game.keys}/${game.sectorIndex + 1}).`);
+    sound.denied();
+    return;
+  }
+  enterSector(game.sectorIndex + 1);
+}
+
+function dockAt(station) {
+  game.dockedAt = station;
+  game.mode = 'station';
+  game.ship.vx *= 0.2;
+  game.ship.vy *= 0.2;
+  sound.dock();
+  logEntry(game, `Docked at ${station.name}`, 'Trade, refit, depart');
+  refreshStation();
+  showOverlay('overlay-station');
+}
+
+function refreshStation() {
+  renderStation(game, game.dockedAt, { service: stationService, upgrade: buyUpgrade });
+  renderHud(game);
+}
+
+function stationService(id) {
+  if (id === 'refuel') {
+    const cost = Math.ceil((game.maxFuel - game.fuel) * 0.55);
+    if (game.credits < cost) { toast('Not enough credits', `Refuel costs ${cost}.`); sound.denied(); return; }
+    game.credits -= cost;
+    game.fuel = game.maxFuel;
+    logEntry(game, 'Tanks full', `-${cost} credits`);
+  } else if (id === 'repair') {
+    const cost = Math.ceil((game.maxHull - game.hull) * 0.8);
+    if (game.credits < cost) { toast('Not enough credits', `Repair costs ${cost}.`); sound.denied(); return; }
+    game.credits -= cost;
+    game.hull = game.maxHull;
+    logEntry(game, 'Hull made whole', `-${cost} credits`);
+  } else if (id === 'supplies') {
+    if (game.credits < 45) { toast('Not enough credits', 'Supplies cost 45.'); sound.denied(); return; }
+    game.credits -= 45;
+    game.supplies = Math.min(100, game.supplies + 40);
+    logEntry(game, 'Supplies restocked', 'The cat approves of the manifest');
+  } else if (id === 'sell-ore') {
+    const value = game.ore * 9;
+    game.credits += value;
+    game.ore = 0;
+    sound.coin();
+    logEntry(game, 'Ore sold', `+${value} credits`, 'good');
+  } else if (id === 'sell-data') {
+    const value = game.data * 13;
+    game.credits += value;
+    game.data = 0;
+    sound.coin();
+    logEntry(game, 'Survey data sold', `+${value} credits — the chart grows`, 'good');
+  }
+  refreshStation();
+}
+
+function buyUpgrade(id) {
+  const upgrade = UPGRADES.find((candidate) => candidate.id === id);
+  const rank = game.upgrades[id] || 0;
+  if (rank >= 4) return;
+  const price = Math.round(upgrade.base * Math.pow(1.65, rank));
+  if (game.credits < price) { sound.denied(); return; }
+  game.credits -= price;
+  game.upgrades[id] = rank + 1;
+  if (id === 'tanks') { game.maxFuel += 35; game.fuel += 35; }
+  if (id === 'plating') { game.maxHull += 30; game.hull += 30; }
+  if (id === 'cargo') game.cargoCap += 25;
+  sound.coin();
+  logEntry(game, `${upgrade.name} rank ${rank + 1}`, upgrade.blurb, 'good');
+  toast(`${upgrade.icon} ${upgrade.name} fitted`, upgrade.blurb);
+  refreshStation();
+}
+
+function interact() {
+  if (game.mode !== 'play') return;
+  const site = nearestInteractable();
+  if (!site) {
+    toast('Nothing in reach', 'Slow down near a site, then press E.');
+    return;
+  }
+  discover(site);
+  selectSite(site);
+  game.autopilot = false;
+  if (site.kind === 'planet' || site.kind === 'moon') surveyPlanet(site);
+  else if (site.kind === 'asteroid') mineAsteroid(site);
+  else if (site.kind === 'derelict') salvageDerelict(site);
+  else if (site.kind === 'anomaly') {
+    if (site.depleted) toast('The anomaly is quiet', 'Whatever listened has finished.');
+    else openEvent(site);
+  } else if (site.kind === 'relic') recoverRelic(site);
+  else if (site.kind === 'station') dockAt(site);
+  else if (site.kind === 'gate' || site.kind === 'ninth') transitGate(site);
+  renderHud(game);
+}
+
+function fireCannon() {
+  if (game.mode !== 'play' || game.cannonCooldown > 0) return;
+  game.cannonCooldown = 0.27;
+  const speed = 760;
+  game.bolts.push({
+    x: game.ship.x + Math.cos(game.ship.angle) * 34,
+    y: game.ship.y + Math.sin(game.ship.angle) * 34,
+    vx: Math.cos(game.ship.angle) * speed + game.ship.vx * 0.4,
+    vy: Math.sin(game.ship.angle) * speed + game.ship.vy * 0.4,
+    friendly: true, life: 1.1,
+  });
+  sound.shot();
+}
+
+function endExpedition(won, reason = '') {
+  game.mode = 'end';
+  game.autopilot = false;
+  sound.setEngine(0);
+  if (won) sound.gate(); else sound.hurt();
+  document.getElementById('end-kicker').textContent = won ? 'EXPEDITION COMPLETE' : 'EXPEDITION LOST';
+  document.getElementById('end-title').textContent = won ? 'THE NINTH GATE OPENS' : 'THE CHART ENDS HERE';
+  document.getElementById('end-copy').textContent = won
+    ? 'Five keys turn as one. Beyond the Gate, the dark is not empty — it is unwritten, and the Quiet Lantern is the first pen it has ever seen. The Ninth Cartography begins with your name in the margin.'
+    : `${reason} The log survives, as logs do. Somewhere a station keeper reads it and plots a kinder route.`;
+  const charted = game.world.sectors.reduce(
+    (sum, s) => sum + s.sites.filter((site) => site.discovered).length, 0);
+  document.getElementById('end-stats').innerHTML = `
+    <div><strong>${game.keys}/5</strong><span>Star Keys</span></div>
+    <div><strong>${charted}</strong><span>sites charted</span></div>
+    <div><strong>${game.sol}</strong><span>sols flown</span></div>
+    <div><strong>${fmt(game.credits)}</strong><span>credits held</span></div>`;
+  showOverlay('overlay-end');
+  logEntry(game, won ? 'The Ninth Gate opened' : 'Expedition lost', won ? 'The chart is finished; the dark is not' : reason, won ? 'good' : 'bad');
+}
+
+function rescueTow() {
+  const station = sector().sites.find((site) => site.kind === 'station');
+  const cost = Math.min(game.credits, 120);
+  game.credits -= cost;
+  if (cost < 120) game.hull = Math.max(12, game.hull - 14);
+  game.ship.x = station.x + 210;
+  game.ship.y = station.y - 150;
+  game.ship.vx = 0;
+  game.ship.vy = 0;
+  game.fuel = Math.max(game.fuel, 34);
+  game.autopilot = false;
+  logEntry(game, 'Rescue tow', `-${cost} credits · tanks at 34`, 'bad');
+  toast('A tug finds you in the dark', `Tow paid: ${cost} credits. Fuel 34. Chart kinder routes.`);
+  sound.dock();
+}
+
+// ---------- input ----------
+const keysDown = new Set();
+let mouse = { x: 0, y: 0, inside: false };
+
+window.addEventListener('keydown', (event) => {
+  const key = event.key.toLowerCase();
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) event.preventDefault();
+  keysDown.add(key);
+  if (game.mode === 'start' && (key === 'enter' || key === ' ')) launch();
+  else if (key === 'q') scan();
+  else if (key === 'e') interact();
+  else if (key === 'f' || key === ' ') fireCannon();
+  else if (key === 'g') toggleAutopilot();
+  else if (key === 'm') toggleChart();
+  else if (key === 'p' || key === 'escape') togglePause();
+});
+window.addEventListener('keyup', (event) => keysDown.delete(event.key.toLowerCase()));
+
+canvas.addEventListener('mousemove', (event) => {
+  const rect = canvas.getBoundingClientRect();
+  mouse = {
+    x: (event.clientX - rect.left) * (canvas.width / rect.width),
+    y: (event.clientY - rect.top) * (canvas.height / rect.height),
+    inside: true,
+  };
+});
+canvas.addEventListener('click', (event) => {
+  if (game.mode !== 'play') return;
+  const rect = canvas.getBoundingClientRect();
+  const worldX = (event.clientX - rect.left) * (canvas.width / rect.width) + game.camera.x;
+  const worldY = (event.clientY - rect.top) * (canvas.height / rect.height) + game.camera.y;
+  const { site, distance } = nearestSite(game.world, game.sectorIndex, worldX, worldY);
+  if (site && distance < 110) {
+    selectSite(site);
+    sound.discover();
+    toast(`${SITE_KINDS[site.kind].glyph} ${site.discovered ? site.name : 'Unknown contact'}`,
+      'Press G for autopilot, E when close and slow.');
+  } else {
+    game.waypoint = { x: worldX, y: worldY };
+    game.selectedId = null;
+    toast('Waypoint plotted', 'Press G and the Lantern will fly it.');
+  }
+  renderHud(game);
+});
+canvas.addEventListener('dblclick', () => toggleAutopilot(true));
+
+function toggleAutopilot(forceOn = false) {
+  if (game.mode !== 'play') return;
+  if (!game.selectedId && !game.waypoint) {
+    toast('Plot a course first', 'Click a site or a point in the dark.');
+    return;
+  }
+  game.autopilot = forceOn ? true : !game.autopilot;
+  toast(game.autopilot ? '➤ Autopilot engaged' : 'Autopilot off', game.autopilot ? 'Manual thrust overrides at any time.' : 'The helm is yours.');
+}
+
+function toggleChart() {
+  if (game.mode === 'chart') {
+    game.mode = 'play';
+    hideOverlays();
+  } else if (game.mode === 'play') {
+    game.mode = 'chart';
+    renderChartLegend(game);
+    drawChart(chartCtx, game);
+    showOverlay('overlay-chart');
+  }
+}
+
+function togglePause() {
+  if (game.mode !== 'play' && !game.paused) return;
+  game.paused = !game.paused;
+  toast(game.paused ? 'Ⅱ Paused' : '▶ Underway', game.paused ? 'The dark waits politely.' : '');
+  sound.setEngine(0);
+}
+
+function launch() {
+  if (game.mode !== 'start') return;
+  game.mode = 'play';
+  hideOverlays();
+  sound.ensure();
+  sound.discover();
+  toast('✦ The survey begins', 'Scan with Q. The Lantern Shallows are kind — mostly.');
+  logEntry(game, 'Expedition launched', 'Five sectors, five keys, one gate', 'good');
+}
+
+document.getElementById('btn-launch').onclick = launch;
+document.getElementById('btn-restart').onclick = () => location.reload();
+document.getElementById('btn-chart').onclick = toggleChart;
+document.getElementById('btn-close-chart').onclick = toggleChart;
+document.getElementById('btn-help').onclick = () => {
+  if (game.mode === 'play' || game.mode === 'start') showOverlay('overlay-help');
+};
+document.getElementById('btn-close-help').onclick = () => {
+  if (game.mode === 'start') showOverlay('overlay-start'); else hideOverlays();
+};
+document.getElementById('btn-sound').onclick = (event) => {
+  const on = sound.toggle();
+  event.currentTarget.textContent = on ? '♪ Sound' : '♪ Muted';
+};
+document.getElementById('btn-pause').onclick = togglePause;
+document.getElementById('btn-scan').onclick = scan;
+document.getElementById('btn-autopilot').onclick = () => toggleAutopilot();
+document.getElementById('btn-interact').onclick = interact;
+document.getElementById('btn-undock').onclick = () => {
+  game.mode = 'play';
+  game.dockedAt = null;
+  hideOverlays();
+  toast('Undocked', 'Fair winds, Warden. Mind the fuel gauge.');
+  logEntry(game, 'Undocked', 'Back into the charted dark');
+};
+
+// ---------- simulation ----------
+function thrustInput() {
+  let x = 0, y = 0;
+  if (keysDown.has('w') || keysDown.has('arrowup')) y -= 1;
+  if (keysDown.has('s') || keysDown.has('arrowdown')) y += 1;
+  if (keysDown.has('a') || keysDown.has('arrowleft')) x -= 1;
+  if (keysDown.has('d') || keysDown.has('arrowright')) x += 1;
+  const length = Math.hypot(x, y);
+  return length ? { x: x / length, y: y / length } : { x: 0, y: 0 };
+}
+
+function autopilotThrust(dt) {
+  const target = game.selectedId
+    ? sector().sites.find((site) => site.id === game.selectedId)
+    : game.waypoint;
+  if (!target) { game.autopilot = false; return { x: 0, y: 0, level: 0 }; }
+  const dx = target.x - game.ship.x;
+  const dy = target.y - game.ship.y;
+  const distance = Math.hypot(dx, dy);
+  const stopRange = target.radius ? target.radius + 76 : 46;
+  if (distance < stopRange && Math.hypot(game.ship.vx, game.ship.vy) < 58) {
+    game.autopilot = false;
+    toast('Course complete', target.name ? `${target.name} in reach — press E.` : 'Waypoint reached.');
+    sound.discover();
+    return { x: 0, y: 0, level: 0 };
+  }
+  const desiredSpeed = clamp((distance - stopRange) * 0.55, 42, topSpeed() * 0.92);
+  const desiredVx = (dx / distance) * desiredSpeed;
+  const desiredVy = (dy / distance) * desiredSpeed;
+  let ax = (desiredVx - game.ship.vx) * 1.15;
+  let ay = (desiredVy - game.ship.vy) * 1.15;
+  const magnitude = Math.hypot(ax, ay);
+  const cap = thrustPower();
+  if (magnitude > cap) { ax = (ax / magnitude) * cap; ay = (ay / magnitude) * cap; }
+  return { x: ax / cap, y: ay / cap, level: clamp(magnitude / cap, 0, 1), ax, ay };
+}
+
+function updateShip(dt) {
+  const ship = game.ship;
+  const manual = thrustInput();
+  const boosting = keysDown.has('shift');
+  let accelX = 0, accelY = 0, level = 0;
+  if ((manual.x || manual.y) && game.fuel > 0) {
+    game.autopilot = false;
+    const power = thrustPower() * (boosting ? 1.85 : 1);
+    accelX = manual.x * power;
+    accelY = manual.y * power;
+    level = boosting ? 1 : 0.62;
+    game.fuel = Math.max(0, game.fuel - dt * (boosting ? 4.6 : 1.7));
+    ship.angle = turnToward(ship.angle, Math.atan2(manual.y, manual.x), dt * 7);
+  } else if (game.autopilot && game.fuel > 0) {
+    const auto = autopilotThrust(dt);
+    accelX = auto.ax || 0;
+    accelY = auto.ay || 0;
+    level = auto.level;
+    if (level > 0.04) {
+      game.fuel = Math.max(0, game.fuel - dt * 1.5 * level);
+      ship.angle = turnToward(ship.angle, Math.atan2(accelY, accelX), dt * 5);
+    }
+  } else if (mouse.inside && Math.hypot(ship.vx, ship.vy) > 30) {
+    ship.angle = turnToward(ship.angle, Math.atan2(ship.vy, ship.vx), dt * 3.2);
+  }
+  ship.thrust = level;
+  sound.setEngine(game.mode === 'play' && !game.paused ? level : 0);
+
+  // Gravity: planets bend a course for free, if you let them.
+  for (const site of sector().sites) {
+    if (site.kind !== 'planet' && site.kind !== 'moon') continue;
+    const dx = site.x - ship.x;
+    const dy = site.y - ship.y;
+    const distance = Math.hypot(dx, dy);
+    const reach = site.radius * 3.1;
+    if (distance < reach && distance > site.radius + 16) {
+      const pull = (site.radius * 26000) / (distance * distance);
+      accelX += (dx / distance) * pull;
+      accelY += (dy / distance) * pull;
+    }
+    if (distance < site.radius + 15) {
+      const nx = (ship.x - site.x) / Math.max(1, distance);
+      const ny = (ship.y - site.y) / Math.max(1, distance);
+      ship.x = site.x + nx * (site.radius + 16);
+      ship.y = site.y + ny * (site.radius + 16);
+      const impact = -(ship.vx * nx + ship.vy * ny);
+      ship.vx += nx * impact * 1.55;
+      ship.vy += ny * impact * 1.55;
+      if (impact > 105) {
+        damageHull(Math.round((impact - 80) / 7), `The Lantern kissed ${site.name} too hard.`);
+        toast('Hard contact!', 'Brake before the surface, Warden.');
+      }
+    }
+  }
+
+  ship.vx += accelX * dt;
+  ship.vy += accelY * dt;
+  const damping = Math.exp(-0.1 * dt);
+  ship.vx *= damping;
+  ship.vy *= damping;
+  const speed = Math.hypot(ship.vx, ship.vy);
+  const cap = topSpeed() * (boosting ? 1.45 : 1);
+  if (speed > cap) {
+    ship.vx = (ship.vx / speed) * cap;
+    ship.vy = (ship.vy / speed) * cap;
+  }
+  ship.x += ship.vx * dt;
+  ship.y += ship.vy * dt;
+  game.stats.distance += speed * dt;
+  ship.x = clamp(ship.x, 76, WORLD.width - 76);
+  ship.y = clamp(ship.y, 76, WORLD.height - 76);
+  ship.hurtTimer = Math.max(0, ship.hurtTimer - dt);
+
+  if (game.fuel <= 0 && speed < 34 && game.mode === 'play') {
+    const station = sector().sites.find((site) => site.kind === 'station');
+    if (dist(ship.x, ship.y, station.x, station.y) > 320) rescueTow();
+  }
+}
+
+function updateDrones(dt) {
+  for (const drone of game.drones) {
+    const distance = dist(drone.x, drone.y, game.ship.x, game.ship.y);
+    const anchor = sector().sites.find((site) => site.id === drone.anchorId);
+    const tx = distance < 680 ? game.ship.x : (anchor ? anchor.x + 210 : drone.x);
+    const ty = distance < 680 ? game.ship.y : (anchor ? anchor.y - 150 : drone.y);
+    const desired = distance < 210 ? -1 : 1;
+    const angle = angleTo(drone.x, drone.y, tx, ty);
+    drone.angle = turnToward(drone.angle, angle, dt * 2.6);
+    const speed = distance < 680 ? 205 : 70;
+    drone.vx += Math.cos(angle) * speed * desired * dt * 1.4;
+    drone.vy += Math.sin(angle) * speed * desired * dt * 1.4;
+    drone.vx *= Math.exp(-1.1 * dt);
+    drone.vy *= Math.exp(-1.1 * dt);
+    drone.x += drone.vx * dt;
+    drone.y += drone.vy * dt;
+    drone.fireTimer -= dt;
+    if (distance < 460 && drone.fireTimer <= 0 && game.mode === 'play') {
+      drone.fireTimer = 1.7;
+      const lead = 0.35;
+      const aim = angleTo(drone.x, drone.y, game.ship.x + game.ship.vx * lead, game.ship.y + game.ship.vy * lead);
+      game.bolts.push({
+        x: drone.x, y: drone.y,
+        vx: Math.cos(aim) * 520, vy: Math.sin(aim) * 520,
+        friendly: false, life: 1.4,
+      });
+    }
+  }
+}
+
+function updateBolts(dt) {
+  const survivors = [];
+  for (const bolt of game.bolts) {
+    bolt.x += bolt.vx * dt;
+    bolt.y += bolt.vy * dt;
+    bolt.life -= dt;
+    let consumed = bolt.life <= 0;
+    if (!consumed && bolt.friendly) {
+      for (const drone of game.drones) {
+        if (dist(bolt.x, bolt.y, drone.x, drone.y) < 26) {
+          consumed = true;
+          drone.hp -= 1 + game.upgrades.laser * 0.5;
+          burst(drone.x, drone.y, '#ff7d9c', 12, 150);
+          if (drone.hp <= 0) {
+            drone.dead = true;
+            game.stats.dronesDown++;
+            game.credits += 35;
+            floater(drone.x, drone.y - 30, '+35 credits salvage');
+            burst(drone.x, drone.y, '#ffc95e', 34, 220);
+            logEntry(game, 'Rogue drone down', '+35 credits of warm salvage', 'good');
+            sound.coin();
+          }
+          break;
+        }
+      }
+    }
+    if (!consumed && !bolt.friendly && dist(bolt.x, bolt.y, game.ship.x, game.ship.y) < 25) {
+      consumed = true;
+      damageHull(6 + game.sectorIndex, 'Rogue fire found the Lantern\'s heart.');
+    }
+    if (!consumed) survivors.push(bolt);
+  }
+  game.bolts = survivors;
+  game.drones = game.drones.filter((drone) => !drone.dead);
+}
+
+function updateScan(dt) {
+  game.scanCooldown = Math.max(0, game.scanCooldown - dt);
+  game.cannonCooldown = Math.max(0, game.cannonCooldown - dt);
+  if (!game.scanPulse) return;
+  const pulse = game.scanPulse;
+  pulse.r += dt * 620;
+  for (const site of sector().sites) {
+    const distance = dist(pulse.x, pulse.y, site.x, site.y);
+    if (distance <= pulse.r && distance <= pulse.max && discover(site)) {
+      pulse.found++;
+      sound.discover();
+    }
+  }
+  if (pulse.r >= pulse.max) {
+    toast(pulse.found ? `◎ Scan complete — ${pulse.found} new signal${pulse.found > 1 ? 's' : ''}` : '◎ Scan complete',
+      pulse.found ? 'Click a signal to plot a course.' : 'Nothing new in range. Burn deeper.');
+    game.scanPulse = null;
+  }
+}
+
+function updatePrompt() {
+  if (game.mode !== 'play') return;
+  const site = nearestInteractable();
+  if (site && site.discovered) {
+    const verb = SITE_KINDS[site.kind].verb;
+    setPrompt(`<kbd>E</kbd> ${verb} <strong>${site.name}</strong> · <kbd>Q</kbd> scan · <kbd>G</kbd> autopilot · <kbd>M</kbd> chart`);
+  } else if (site) {
+    setPrompt(`Unresolved signal in reach — <kbd>E</kbd> to investigate · <kbd>Q</kbd> scan`);
+  } else if (game.fuel < 18) {
+    setPrompt(`⚠ Fuel low — dock at a station to refuel · <kbd>M</kbd> chart shows the way`);
+  } else {
+    setPrompt(`<kbd>W A S D</kbd> thrust · <kbd>Q</kbd> scan · click a site to plot · <kbd>G</kbd> autopilot · <kbd>E</kbd> interact`);
+  }
+}
+
+function update(dt) {
+  game.time += dt;
+  if (game.mode === 'play' && !game.paused) {
+    updateShip(dt);
+    updateDrones(dt);
+    updateBolts(dt);
+    updateScan(dt);
+    game.solTimer += dt;
+    game.supplies = Math.max(0, game.supplies - dt * 0.075);
+    if (game.solTimer >= 75) {
+      game.solTimer = 0;
+      game.sol++;
+      game.supplies = Math.max(0, game.supplies - 4);
+      logEntry(game, `Sol ${game.sol} begins`, game.supplies < 18 ? 'Supplies run thin' : 'The crew keeps the log');
+      if (game.supplies <= 0) damageHull(4, 'Empty stores starved the expedition.');
+    }
+    updatePrompt();
+  }
+  for (const particle of game.particles) {
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+    particle.vx *= Math.exp(-1.6 * dt);
+    particle.vy *= Math.exp(-1.6 * dt);
+    particle.life -= dt;
+  }
+  game.particles = game.particles.filter((particle) => particle.life > 0);
+  for (const floaterItem of game.floaters) {
+    floaterItem.y -= dt * 34;
+    floaterItem.life -= dt;
+  }
+  game.floaters = game.floaters.filter((floaterItem) => floaterItem.life > 0);
+
+  // Camera eases after the ship, leaning into its drift.
+  const target = makeCamera(canvas, {
+    x: game.ship.x + game.ship.vx * 0.55,
+    y: game.ship.y + game.ship.vy * 0.55,
+  });
+  game.camera.x += (target.x - game.camera.x) * Math.min(1, dt * 3.4);
+  game.camera.y += (target.y - game.camera.y) * Math.min(1, dt * 3.4);
+  renderHud(game);
+}
+
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = clamp((now - lastFrame) / 1000, 0, 0.033);
+  lastFrame = now;
+  update(dt);
+  drawScene(ctx, game, game.time);
+  requestAnimationFrame(frame);
+}
+
+// ---------- screenshot staging (?shot=cover|survey|station|chart) ----------
+// Real renders of the real game, posed at its best moments — the same
+// courtesy every maker extends a cover shot.
+function stageShot(name) {
+  game.mode = 'play';
+  hideOverlays();
+  if (name === 'cover') {
+    const sites = sector().sites;
+    for (const site of sites) site.discovered = true;
+    const planet = sites.find((site) => site.kind === 'planet' && site.ringed)
+      || sites.find((site) => site.kind === 'planet');
+    planet.surveyed = true;
+    sites.filter((site) => site.kind === 'moon').forEach((site) => { site.surveyed = true; });
+    // Pose the cover like a busy lane: a moon and bright rocks share the frame.
+    const coverMoon = sites.find((site) => site.kind === 'moon');
+    coverMoon.x = planet.x - 470;
+    coverMoon.y = planet.y - 255;
+    const coverRocks = sites.find((site) => site.kind === 'asteroid');
+    coverRocks.x = planet.x + 185;
+    coverRocks.y = planet.y - 290;
+    const coverDerelict = sites.find((site) => site.kind === 'derelict');
+    coverDerelict.x = planet.x - 475;
+    coverDerelict.y = planet.y + 150;
+    game.ship.x = planet.x - 300;
+    game.ship.y = planet.y + 185;
+    game.ship.vx = 120;
+    game.ship.vy = -64;
+    game.ship.angle = -0.49;
+    game.ship.thrust = 0.8;
+    game.selectedId = planet.id;
+    game.fuel = 78; game.hull = 92; game.supplies = 54;
+    game.ore = 14; game.data = 19; game.credits = 386; game.sol = 3;
+    game.scanPulse = { x: game.ship.x, y: game.ship.y, r: 170, max: 980, found: 3 };
+    game.log = [
+      { sol: 3, title: `${planet.name} surveyed`, detail: `${planet.trait}. +17 data`, tone: 'good' },
+      { sol: 3, title: 'Bright Shallows mined', detail: '+16 ore', tone: 'good' },
+      { sol: 2, title: 'ISV Paper Saint salvaged', detail: '+118 credits from a quiet hold', tone: 'good' },
+      { sol: 2, title: 'Lantern Dock', detail: 'Tanks full, crew fed, cat unbothered', tone: '' },
+      { sol: 1, title: 'Expedition launched', detail: 'Five sectors, five keys, one gate', tone: 'good' },
+    ];
+  } else if (name === 'survey') {
+    enterSector(1, false);
+    game.drones = [];
+    game.keys = 1;
+    for (const s of game.world.sectors[0].sites) { s.discovered = true; s.surveyed = true; }
+    const sites = sector().sites;
+    sites.forEach((site, index) => { if (index % 2 === 0) site.discovered = true; });
+    const planet = sites.find((site) => site.kind === 'planet');
+    planet.discovered = true;
+    planet.surveyed = true;
+    game.ship.x = planet.x - planet.radius - 120;
+    game.ship.y = planet.y + 70;
+    game.ship.angle = 0.35;
+    game.ship.thrust = 0.45;
+    game.selectedId = planet.id;
+    game.fuel = 64; game.hull = 84; game.supplies = 47;
+    game.ore = 11; game.data = 26; game.credits = 512; game.sol = 6;
+    game.upgrades.scanner = 1;
+    burst(planet.x, planet.y, '#7dffd4', 30, 160);
+    game.floaters.push({ x: planet.x, y: planet.y - planet.radius - 34, text: `+${planet.richness + 5} data`, color: '#7dffd4', life: 1.7 });
+    game.log = [
+      { sol: 6, title: `${planet.name} surveyed`, detail: `${planet.trait}. +${planet.richness + 5} data`, tone: 'good' },
+      { sol: 5, title: 'Star Key 1 of 5 recovered', detail: 'Relic of the First Lantern', tone: 'good' },
+      { sol: 5, title: 'Entered Vesper Reach', detail: 'Violet dusk lanes · richer ore', tone: 'good' },
+      { sol: 4, title: 'The Listening Dark', detail: 'Followed the echo, hull scarred', tone: '' },
+    ];
+    toast(`✦ ${planet.name} charted`, DISCOVERY_LINES[0]);
+  } else if (name === 'station') {
+    enterSector(1, false);
+    game.drones = [];
+    game.keys = 1;
+    for (const s of game.world.sectors[0].sites) { s.discovered = true; s.surveyed = true; }
+    const station = sector().sites.find((site) => site.kind === 'station');
+    sector().sites.forEach((site, index) => {
+      if (index % 2 === 0) site.discovered = true;
+      if (index % 3 === 0) site.surveyed = true;
+    });
+    game.ship.x = station.x + 190;
+    game.ship.y = station.y - 120;
+    game.ship.angle = 2.4;
+    game.selectedId = station.id;
+    game.fuel = 41; game.hull = 73; game.supplies = 38;
+    game.ore = 18; game.data = 22; game.credits = 640; game.sol = 7;
+    game.upgrades = { engine: 1, scanner: 2, tanks: 1, plating: 0, cargo: 1, laser: 0 };
+    game.cargoCap = 65;
+    game.maxFuel = 135;
+    game.log = [
+      { sol: 7, title: `Docked at ${station.name}`, detail: 'Trade, refit, depart', tone: '' },
+      { sol: 6, title: 'Survey data sold', detail: '+286 credits — the chart grows', tone: 'good' },
+      { sol: 6, title: 'Rogue drone down', detail: '+35 credits of warm salvage', tone: 'good' },
+    ];
+    dockAt(station);
+  } else if (name === 'chart') {
+    enterSector(2, false);
+    game.keys = 2;
+    game.world.sectors.forEach((s, index) => {
+      s.sites.forEach((site, siteIndex) => {
+        if (index < 2 || siteIndex % 2 === 0) site.discovered = true;
+        if (index < 2) site.surveyed = true;
+      });
+    });
+    game.fuel = 88; game.hull = 96; game.supplies = 71;
+    game.ore = 6; game.data = 18; game.credits = 905; game.sol = 11;
+    game.log = [
+      { sol: 11, title: 'Entered The Ember Shoals', detail: 'Hot dust, bright rocks', tone: 'good' },
+      { sol: 10, title: 'Star Key 2 of 5 recovered', detail: 'Relic of the Vesper Bell', tone: 'good' },
+      { sol: 9, title: 'Deep Scanner rank 2', detail: '+130 scan range per rank', tone: 'good' },
+    ];
+    game.mode = 'chart';
+    renderChartLegend(game);
+    drawChart(chartCtx, game);
+    showOverlay('overlay-chart');
+  }
+  game.camera = makeCamera(canvas, game.ship);
+  renderLog(game);
+  renderHud(game);
+}
+
+// ---------- boot ----------
+resizeCanvas();
+enterSector(0, false);
+game.log = [
+  { sol: 1, title: 'The chart ends at a gate', detail: 'Five keys, five sectors', tone: '' },
+  { sol: 1, title: 'Lantern Dock astern', detail: 'Tanks full, crew fed', tone: '' },
+];
+renderLog(game);
+renderHud(game);
+const shot = params.get('shot');
+if (shot) stageShot(shot);
+requestAnimationFrame(frame);

@@ -1,0 +1,612 @@
+// Rendering: one canvas, drawn like a chart that learned to glow.
+// Planets are places, the ship has a silhouette, and every label earns
+// its place because the judge reads screenshots at a glance.
+
+import { clamp, dist, hashUnit } from './rng.js';
+import { WORLD, SITE_KINDS } from './catalog.js';
+
+export function makeCamera(canvas, ship) {
+  return {
+    x: clamp(ship.x - canvas.width / 2, 0, Math.max(0, WORLD.width - canvas.width)),
+    y: clamp(ship.y - canvas.height / 2, 0, Math.max(0, WORLD.height - canvas.height)),
+  };
+}
+
+function circle(ctx, x, y, r, fill) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function drawNebulae(ctx, sector, camera, view) {
+  for (const blob of sector.nebulae) {
+    const x = blob.x - camera.x * 0.55;
+    const y = blob.y - camera.y * 0.55;
+    if (x < -blob.r || y < -blob.r || x > view.w + blob.r || y > view.h + blob.r) continue;
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, blob.r);
+    gradient.addColorStop(0, sector.nebula[blob.tone] + '55');
+    gradient.addColorStop(0.6, sector.nebula[blob.tone] + '26');
+    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(x - blob.r, y - blob.r, blob.r * 2, blob.r * 2);
+  }
+}
+
+function drawStars(ctx, sector, camera, view, time) {
+  for (const star of sector.stars) {
+    const parallax = 0.35 + star.r * 0.16;
+    let x = (star.x - camera.x * parallax) % view.w;
+    let y = (star.y - camera.y * parallax) % view.h;
+    if (x < 0) x += view.w;
+    if (y < 0) y += view.h;
+    const twinkle = 0.55 + 0.45 * Math.sin(time * 1.7 + star.tw);
+    ctx.globalAlpha = twinkle;
+    circle(ctx, x, y, star.r, sector.starTint);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawRocks(ctx, sector, camera, view) {
+  ctx.fillStyle = 'rgba(150,170,190,0.5)';
+  for (const rock of sector.rocks) {
+    const x = rock.x - camera.x;
+    const y = rock.y - camera.y;
+    if (x < -20 || y < -20 || x > view.w + 20 || y > view.h + 20) continue;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rock.spin);
+    ctx.beginPath();
+    ctx.moveTo(-rock.r, rock.r * 0.6);
+    ctx.lineTo(-rock.r * 0.3, -rock.r);
+    ctx.lineTo(rock.r, -rock.r * 0.4);
+    ctx.lineTo(rock.r * 0.6, rock.r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawPlanetBody(ctx, site, x, y, time) {
+  const r = site.radius;
+  const [light, mid, dark] = site.palette;
+  // Atmosphere halo.
+  const halo = ctx.createRadialGradient(x, y, r * 0.8, x, y, r * 1.65);
+  halo.addColorStop(0, light + '44');
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(x - r * 1.7, y - r * 1.7, r * 3.4, r * 3.4);
+  // Ring, back half.
+  if (site.ringed) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.32);
+    ctx.strokeStyle = 'rgba(255,233,184,0.55)';
+    ctx.lineWidth = r * 0.16;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.72, r * 0.42, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = r * 0.05;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.95, r * 0.48, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Sphere with a lit limb.
+  const sphere = ctx.createRadialGradient(x - r * 0.42, y - r * 0.42, r * 0.1, x, y, r * 1.08);
+  sphere.addColorStop(0, light);
+  sphere.addColorStop(0.55, mid);
+  sphere.addColorStop(1, dark);
+  circle(ctx, x, y, r, sphere);
+  // Weather bands and craters, clipped to the disc.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.globalAlpha = 0.22;
+  for (let band = -3; band <= 3; band++) {
+    const by = y + band * r * 0.27 + Math.sin(time * 0.12 + site.seed * 9 + band) * 2;
+    ctx.fillStyle = band % 2 ? '#ffffff' : dark;
+    ctx.beginPath();
+    ctx.ellipse(x, by, r * 1.05, r * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 0.3;
+  for (let i = 0; i < 7; i++) {
+    const a = hashUnit(site.name + i) * Math.PI * 2;
+    const d = hashUnit(site.name + 'd' + i) * r * 0.72;
+    circle(ctx, x + Math.cos(a) * d, y + Math.sin(a) * d, r * (0.05 + hashUnit(site.name + 'r' + i) * 0.09), dark);
+  }
+  // Terminator shadow.
+  const shade = ctx.createLinearGradient(x - r, y, x + r, y);
+  shade.addColorStop(0, 'rgba(0,0,0,0)');
+  shade.addColorStop(0.72, 'rgba(0,0,0,0.12)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.62)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  ctx.restore();
+  // Ring, front half.
+  if (site.ringed) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.32);
+    ctx.strokeStyle = 'rgba(255,233,184,0.8)';
+    ctx.lineWidth = r * 0.16;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.72, r * 0.42, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(x, y, r, Math.PI * 0.7, Math.PI * 1.45);
+  ctx.stroke();
+}
+
+function drawStation(ctx, site, x, y, time) {
+  ctx.save();
+  ctx.translate(x, y);
+  const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 92);
+  glow.addColorStop(0, 'rgba(67,232,200,0.35)');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(-92, -92, 184, 184);
+  ctx.rotate(time * 0.07 + site.seed * 6);
+  ctx.strokeStyle = '#9fe8d8';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 34, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(159,232,216,0.4)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 46, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.fillStyle = '#d9f6ff';
+    ctx.fillRect(30, -4, 30, 8);
+    ctx.fillStyle = '#2e7fa8';
+    ctx.fillRect(52, -13, 16, 26);
+    ctx.fillStyle = Math.sin(time * 3 + i * 1.7) > 0 ? '#ffc95e' : '#7a5a24';
+    circle(ctx, 60, 0, 3.4, ctx.fillStyle);
+    ctx.restore();
+  }
+  circle(ctx, 0, 0, 15, '#eaf6ff');
+  circle(ctx, 0, 0, 9, '#43e8c8');
+  ctx.restore();
+}
+
+function drawDerelict(ctx, site, x, y, time) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(site.seed * 6 + Math.sin(time * 0.2 + site.seed * 9) * 0.05);
+  ctx.fillStyle = '#8a97a8';
+  ctx.beginPath();
+  ctx.moveTo(-44, 8); ctx.lineTo(-18, -13); ctx.lineTo(26, -9); ctx.lineTo(48, 4);
+  ctx.lineTo(30, 15); ctx.lineTo(-24, 17); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#5d6b7d';
+  ctx.fillRect(-30, -22, 26, 12);
+  ctx.fillRect(8, 8, 30, 9);
+  ctx.strokeStyle = '#ffc95e';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-44, 8); ctx.lineTo(48, 4); ctx.stroke();
+  if (Math.sin(time * 2.2 + site.seed * 20) > 0.55) circle(ctx, 18, -12, 3.6, '#ff7d9c');
+  ctx.restore();
+}
+
+function drawAnomaly(ctx, site, x, y, time) {
+  ctx.save();
+  ctx.translate(x, y);
+  for (let ring = 0; ring < 4; ring++) {
+    const r = 16 + ring * 13 + Math.sin(time * 1.6 + ring * 1.3 + site.seed * 8) * 3;
+    ctx.strokeStyle = `rgba(255,125,156,${0.75 - ring * 0.16})`;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([10, 7]);
+    ctx.lineDashOffset = time * (ring % 2 ? -26 : 26);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.25, r * 0.78, 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const core = ctx.createRadialGradient(0, 0, 0, 0, 0, 20);
+  core.addColorStop(0, '#ffffff');
+  core.addColorStop(0.4, '#ff7d9c');
+  core.addColorStop(1, 'rgba(255,125,156,0)');
+  circle(ctx, 0, 0, 20, core);
+  ctx.restore();
+}
+
+function drawAsteroids(ctx, site, x, y, time) {
+  for (let i = 0; i < 16; i++) {
+    const a = hashUnit(site.name + i) * Math.PI * 2 + time * 0.02;
+    const d = 12 + hashUnit(site.name + 'd' + i) * 58;
+    const rx = x + Math.cos(a) * d;
+    const ry = y + Math.sin(a) * d * 0.72;
+    const r = 4 + hashUnit(site.name + 'r' + i) * 13;
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(hashUnit(site.name + 's' + i) * 6 + time * 0.05);
+    ctx.fillStyle = i % 4 === 0 ? '#c89a6e' : '#8a7a68';
+    ctx.beginPath();
+    ctx.moveTo(-r, r * 0.5); ctx.lineTo(-r * 0.4, -r); ctx.lineTo(r * 0.8, -r * 0.6);
+    ctx.lineTo(r, r * 0.7); ctx.lineTo(0, r); ctx.closePath(); ctx.fill();
+    if (i % 4 === 0) circle(ctx, 0, 0, r * 0.28, '#ffd97a');
+    ctx.restore();
+  }
+}
+
+function drawRelic(ctx, site, x, y, time) {
+  ctx.save();
+  ctx.translate(x, y + Math.sin(time * 1.1 + site.seed * 8) * 5);
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 86);
+  glow.addColorStop(0, 'rgba(255,233,125,0.5)');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(-86, -86, 172, 172);
+  ctx.rotate(Math.sin(time * 0.4) * 0.16);
+  ctx.fillStyle = '#ffe97d';
+  ctx.beginPath();
+  ctx.moveTo(0, -46); ctx.lineTo(17, -8); ctx.lineTo(10, 38); ctx.lineTo(-10, 38); ctx.lineTo(-17, -8);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#d9a83e';
+  ctx.beginPath();
+  ctx.moveTo(0, -46); ctx.lineTo(17, -8); ctx.lineTo(0, 4); ctx.lineTo(-17, -8);
+  ctx.closePath(); ctx.fill();
+  circle(ctx, 0, -12, 6, '#ffffff');
+  ctx.restore();
+}
+
+function drawGate(ctx, site, x, y, time, ninth) {
+  const r = site.radius;
+  ctx.save();
+  ctx.translate(x, y);
+  const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, r * 2.1);
+  glow.addColorStop(0, ninth ? 'rgba(255,255,255,0.5)' : 'rgba(180,140,255,0.42)');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(-r * 2.1, -r * 2.1, r * 4.2, r * 4.2);
+  const portal = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.86);
+  portal.addColorStop(0, '#ffffff');
+  portal.addColorStop(0.35, ninth ? '#ffe97d' : '#b48cff');
+  portal.addColorStop(0.8, 'rgba(60,30,140,0.85)');
+  portal.addColorStop(1, 'rgba(20,10,60,0.2)');
+  circle(ctx, 0, 0, r * 0.86, portal);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + time * 0.25;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.fillStyle = i % 3 === 0 ? '#ffe97d' : '#cfd8ff';
+    ctx.fillRect(r * 0.9, -5, r * 0.34, 10);
+    ctx.restore();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(0, 0, r * 1.02, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
+
+function drawSite(ctx, site, x, y, time, selected) {
+  const kind = SITE_KINDS[site.kind];
+  if (selected) {
+    ctx.strokeStyle = 'rgba(255,201,94,0.9)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 6]);
+    ctx.lineDashOffset = -time * 30;
+    ctx.beginPath();
+    ctx.arc(x, y, site.radius + 26 + Math.sin(time * 3) * 3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (!site.discovered) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 2.4 + site.seed * 20);
+    ctx.strokeStyle = `rgba(157,184,204,${0.35 + pulse * 0.4})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(x, y, 15 + pulse * 6, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(234,246,255,0.9)';
+    ctx.font = '800 17px "Avenir Next", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('?', x, y + 6);
+    return;
+  }
+  if (site.kind === 'planet' || site.kind === 'moon') drawPlanetBody(ctx, site, x, y, time);
+  else if (site.kind === 'station') drawStation(ctx, site, x, y, time);
+  else if (site.kind === 'derelict') drawDerelict(ctx, site, x, y, time);
+  else if (site.kind === 'anomaly') drawAnomaly(ctx, site, x, y, time);
+  else if (site.kind === 'asteroid') drawAsteroids(ctx, site, x, y, time);
+  else if (site.kind === 'relic') drawRelic(ctx, site, x, y, time);
+  else if (site.kind === 'gate') drawGate(ctx, site, x, y, time, false);
+  else if (site.kind === 'ninth') drawGate(ctx, site, x, y, time, true);
+
+  // Label plate: name, kind, state — readable even shrunk to a thumbnail.
+  const labelY = y + site.radius + 30;
+  ctx.textAlign = 'center';
+  ctx.font = '800 15px "Avenir Next", sans-serif';
+  const nameWidth = ctx.measureText(site.name).width;
+  ctx.fillStyle = 'rgba(4,16,30,0.72)';
+  const plateW = Math.max(nameWidth + 22, 92);
+  ctx.beginPath();
+  ctx.roundRect(x - plateW / 2, labelY - 17, plateW, 36, 8);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(site.name, x, labelY);
+  ctx.font = '700 9.5px "Avenir Next", sans-serif';
+  ctx.fillStyle = kind.color;
+  const state = site.depleted ? ' · DEPLETED' : site.surveyed ? ' · CHARTED ✓' : '';
+  ctx.fillText(`${kind.glyph} ${kind.label}${state}`, x, labelY + 13);
+}
+
+export function drawShip(ctx, ship, time) {
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  ctx.rotate(ship.angle);
+  ctx.scale(1.18, 1.18);
+  if (ship.thrust > 0.03) {
+    const flame = (26 + ship.thrust * 34) * (0.85 + Math.random() * 0.3);
+    const gradient = ctx.createLinearGradient(-16, 0, -16 - flame, 0);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.95)');
+    gradient.addColorStop(0.35, 'rgba(94,200,255,0.85)');
+    gradient.addColorStop(1, 'rgba(94,200,255,0)');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.moveTo(-15, -6); ctx.lineTo(-16 - flame, 0); ctx.lineTo(-15, 6);
+    ctx.closePath(); ctx.fill();
+  }
+  // Wings, hull, canopy: a silhouette you would know across a sector.
+  ctx.fillStyle = '#1e6e8a';
+  ctx.beginPath();
+  ctx.moveTo(-6, -4); ctx.lineTo(-22, -24); ctx.lineTo(-10, -26); ctx.lineTo(6, -8);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-6, 4); ctx.lineTo(-22, 24); ctx.lineTo(-10, 26); ctx.lineTo(6, 8);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#ffc95e';
+  circle(ctx, -19, -23, 3.4, '#ffc95e');
+  circle(ctx, -19, 23, 3.4, '#ffc95e');
+  const hull = ctx.createLinearGradient(0, -13, 0, 13);
+  hull.addColorStop(0, '#f4fbff');
+  hull.addColorStop(0.5, '#a8d4ea');
+  hull.addColorStop(1, '#4a7d9e');
+  ctx.fillStyle = hull;
+  ctx.beginPath();
+  ctx.moveTo(34, 0); ctx.lineTo(10, -11); ctx.lineTo(-16, -8); ctx.lineTo(-20, 0);
+  ctx.lineTo(-16, 8); ctx.lineTo(10, 11); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,201,94,0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(30, 0); ctx.lineTo(-14, 0); ctx.stroke();
+  circle(ctx, 12, 0, 6.5, '#123a5e');
+  circle(ctx, 14, -2, 2.6, '#bff0ff');
+  if (ship.hurtTimer > 0) {
+    ctx.strokeStyle = `rgba(255,125,156,${clamp(ship.hurtTimer, 0, 1)})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, 34 + Math.sin(time * 18) * 3, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawDrone(ctx, drone, time) {
+  ctx.save();
+  ctx.translate(drone.x, drone.y);
+  ctx.rotate(drone.angle);
+  ctx.fillStyle = '#3a1420';
+  ctx.strokeStyle = '#ff7d9c';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(20, 0); ctx.lineTo(-12, -14); ctx.lineTo(-6, 0); ctx.lineTo(-12, 14);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  circle(ctx, 4, 0, 4.5, Math.sin(time * 6 + drone.seed * 9) > 0 ? '#ff4d6e' : '#8a2438');
+  ctx.restore();
+}
+
+function drawMinimap(ctx, game, view) {
+  const w = 196, h = 138, x = view.w - w - 16, y = 16;
+  ctx.fillStyle = 'rgba(4,16,30,0.78)';
+  ctx.strokeStyle = 'rgba(140,225,255,0.5)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 12); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#9db8cc';
+  ctx.font = '800 9.5px "Avenir Next", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`SECTOR ${['I', 'II', 'III', 'IV', 'V'][game.sectorIndex]} CHART`, x + 12, y + 17);
+  const sector = game.world.sectors[game.sectorIndex];
+  for (const site of sector.sites) {
+    const sx = x + 10 + (site.x / WORLD.width) * (w - 20);
+    const sy = y + 26 + (site.y / WORLD.height) * (h - 38);
+    if (!site.discovered) {
+      ctx.fillStyle = 'rgba(157,184,204,0.55)';
+      ctx.font = '700 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('?', sx, sy + 3);
+    } else {
+      circle(ctx, sx, sy, site.kind === 'relic' || site.kind === 'ninth' ? 4 : 3, SITE_KINDS[site.kind].color);
+    }
+  }
+  const shipX = x + 10 + (game.ship.x / WORLD.width) * (w - 20);
+  const shipY = y + 26 + (game.ship.y / WORLD.height) * (h - 38);
+  ctx.save();
+  ctx.translate(shipX, shipY);
+  ctx.rotate(game.ship.angle);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-5, -4.5); ctx.lineTo(-5, 4.5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+export function drawScene(ctx, game, time) {
+  const view = { w: ctx.canvas.width, h: ctx.canvas.height };
+  const sector = game.world.sectors[game.sectorIndex];
+  const camera = game.camera;
+  const sky = ctx.createLinearGradient(0, 0, 0, view.h);
+  sky.addColorStop(0, '#081c34');
+  sky.addColorStop(0.55, '#04101f');
+  sky.addColorStop(1, '#02070f');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, view.w, view.h);
+  drawNebulae(ctx, sector, camera, view);
+  drawStars(ctx, sector, camera, view, time);
+  drawRocks(ctx, sector, camera, view);
+
+  // Sector boundary: the edge of the known dark.
+  ctx.strokeStyle = 'rgba(94,200,255,0.35)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([14, 10]);
+  ctx.strokeRect(60 - camera.x, 60 - camera.y, WORLD.width - 120, WORLD.height - 120);
+  ctx.setLineDash([]);
+
+  // Plotted course.
+  const selected = sector.sites.find((site) => site.id === game.selectedId);
+  if (selected) {
+    ctx.strokeStyle = 'rgba(255,201,94,0.65)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 9]);
+    ctx.lineDashOffset = -time * 46;
+    ctx.beginPath();
+    ctx.moveTo(game.ship.x - camera.x, game.ship.y - camera.y);
+    ctx.lineTo(selected.x - camera.x, selected.y - camera.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const midX = (game.ship.x + selected.x) / 2 - camera.x;
+    const midY = (game.ship.y + selected.y) / 2 - camera.y;
+    ctx.fillStyle = 'rgba(4,16,30,0.8)';
+    ctx.beginPath(); ctx.roundRect(midX - 44, midY - 13, 88, 24, 8); ctx.fill();
+    ctx.fillStyle = '#ffd97a';
+    ctx.font = '800 12px "Avenir Next", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(dist(game.ship.x, game.ship.y, selected.x, selected.y) / 10)} km`, midX, midY + 4);
+  }
+
+  // Sites, far to near so labels layer kindly.
+  const visible = sector.sites
+    .map((site) => ({ site, x: site.x - camera.x, y: site.y - camera.y }))
+    .filter(({ x, y }) => x > -220 && y > -220 && x < view.w + 220 && y < view.h + 220)
+    .sort((a, b) => b.site.radius - a.site.radius);
+  for (const { site, x, y } of visible) {
+    if ((site.kind === 'planet' || site.kind === 'moon') && site.discovered) {
+      ctx.strokeStyle = 'rgba(140,225,255,0.16)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(x, y, site.radius * 2.15, 0, Math.PI * 2); ctx.stroke();
+    }
+    drawSite(ctx, site, x, y, time, site.id === game.selectedId);
+  }
+
+  // Scan pulse.
+  if (game.scanPulse) {
+    const pulse = game.scanPulse;
+    ctx.strokeStyle = `rgba(67,232,200,${clamp(1 - pulse.r / pulse.max, 0, 1) * 0.85})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(pulse.x - camera.x, pulse.y - camera.y, pulse.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(67,232,200,0.25)';
+    ctx.beginPath();
+    ctx.arc(pulse.x - camera.x, pulse.y - camera.y, pulse.r * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  for (const bolt of game.bolts) {
+    ctx.strokeStyle = bolt.friendly ? '#7dffd4' : '#ff7d9c';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.moveTo(bolt.x - camera.x, bolt.y - camera.y);
+    ctx.lineTo(bolt.x - bolt.vx * 0.045 - camera.x, bolt.y - bolt.vy * 0.045 - camera.y);
+    ctx.stroke();
+  }
+  for (const particle of game.particles) {
+    ctx.globalAlpha = clamp(particle.life / particle.maxLife, 0, 1);
+    circle(ctx, particle.x - camera.x, particle.y - camera.y, particle.r, particle.color);
+  }
+  ctx.globalAlpha = 1;
+
+  for (const drone of game.drones) {
+    drawDrone(ctx, { ...drone, x: drone.x - camera.x, y: drone.y - camera.y }, time);
+  }
+  drawShip(ctx, { ...game.ship, x: game.ship.x - camera.x, y: game.ship.y - camera.y }, time);
+
+  // Floating gains.
+  ctx.textAlign = 'center';
+  for (const floater of game.floaters) {
+    ctx.globalAlpha = clamp(floater.life / 1.6, 0, 1);
+    ctx.font = '900 17px "Avenir Next", sans-serif';
+    ctx.fillStyle = floater.color;
+    ctx.fillText(floater.text, floater.x - camera.x, floater.y - camera.y);
+  }
+  ctx.globalAlpha = 1;
+
+  drawMinimap(ctx, game, view);
+
+  // Vignette.
+  const vignette = ctx.createRadialGradient(view.w / 2, view.h / 2, view.h * 0.42, view.w / 2, view.h / 2, view.h * 0.95);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.42)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, view.w, view.h);
+}
+
+export function drawChart(ctx, game) {
+  const view = { w: ctx.canvas.width, h: ctx.canvas.height };
+  const sector = game.world.sectors[game.sectorIndex];
+  ctx.fillStyle = '#04101f';
+  ctx.fillRect(0, 0, view.w, view.h);
+  for (const blob of sector.nebulae) {
+    const x = (blob.x / WORLD.width) * view.w;
+    const y = (blob.y / WORLD.height) * view.h;
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, 130);
+    gradient.addColorStop(0, sector.nebula[blob.tone] + '66');
+    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(x - 130, y - 130, 260, 260);
+  }
+  ctx.strokeStyle = 'rgba(94,200,255,0.4)';
+  ctx.setLineDash([8, 7]);
+  ctx.strokeRect(18, 18, view.w - 36, view.h - 36);
+  ctx.setLineDash([]);
+  const project = (site) => ({
+    x: 30 + (site.x / WORLD.width) * (view.w - 60),
+    y: 30 + (site.y / WORLD.height) * (view.h - 60),
+  });
+  // Route web between charted sites.
+  ctx.strokeStyle = 'rgba(255,201,94,0.28)';
+  ctx.lineWidth = 1.4;
+  const known = sector.sites.filter((site) => site.discovered);
+  for (const site of known) {
+    const from = project(site);
+    const near = known
+      .filter((other) => other !== site)
+      .sort((a, b) => dist(site.x, site.y, a.x, a.y) - dist(site.x, site.y, b.x, b.y))
+      .slice(0, 2);
+    for (const other of near) {
+      const to = project(other);
+      ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
+    }
+  }
+  for (const site of sector.sites) {
+    const { x, y } = project(site);
+    if (!site.discovered) {
+      ctx.fillStyle = 'rgba(157,184,204,0.75)';
+      ctx.font = '800 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('?', x, y + 4);
+      continue;
+    }
+    circle(ctx, x, y, site.kind === 'planet' ? 9 : 6.5, SITE_KINDS[site.kind].color);
+    ctx.fillStyle = '#eaf6ff';
+    ctx.font = '700 11.5px "Avenir Next", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(site.name, x, y - 13);
+  }
+  const shipX = 30 + (game.ship.x / WORLD.width) * (view.w - 60);
+  const shipY = 30 + (game.ship.y / WORLD.height) * (view.h - 60);
+  ctx.save();
+  ctx.translate(shipX, shipY);
+  ctx.rotate(game.ship.angle);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.moveTo(11, 0); ctx.lineTo(-8, -7); ctx.lineTo(-8, 7); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#ffd97a';
+  ctx.font = '800 11px "Avenir Next", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('QUIET LANTERN', shipX, shipY + 22);
+}

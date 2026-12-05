@@ -1,0 +1,44 @@
+# makefun-space-game-20261204
+
+[![make.fun · best-space-exploration-game-20261204-1200](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+[![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/Hana7799/makefun-space-game-20261204/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+[![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/Hana7799/makefun-space-game-20261204/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+
+**VOIDWARDEN — The Ninth Cartography.** A space exploration game about routes:
+fuel, gravity, drift, and the discipline of writing down what you found. Chart
+five lost sectors and ninety sites, survey ringed planets, mine the bright
+rocks, salvage quiet derelicts, bargain at lonely stations, outfly rogue
+drones, recover five Star Keys — and wake the Ninth Gate.
+
+- **5 sectors**, each with its own palette, hazards and economy: The Lantern
+  Shallows, Vesper Reach, The Ember Shoals, Choir of Ice, The Ninth Approach.
+- **90 sites**: planets, moons, stations, derelicts, anomalies, asteroid
+  fields, relics, warp gates — every one named, logged, and worth reaching.
+- **Real navigation**: thrust and drift, planet gravity that bends a course
+  for free, scan pulses that resolve unknown signals, click-to-plot courses
+  with an autopilot that brakes on arrival.
+- **An economy that bites**: fuel, hull, supplies, ore, survey data, credits,
+  cargo space, six upgrade tracks with four ranks each, rescue tows for the
+  careless, and a discovery log that remembers everything.
+- **Synthesized sound**, zero assets, zero network: every tone is drawn live
+  with WebAudio, every planet is painted by code.
+
+Controls: `W A S D` thrust · `Shift` boost · `Q` scan · `E` survey / dock /
+mine / salvage · `G` autopilot · `F` pulse cannon · `M` star chart · `P` pause.
+
+## Run it
+
+```sh
+node serve.ts
+# then open http://localhost:8080/
+```
+
+Hand-in check (writes `out/` with the game, screenshots and dossier):
+
+```sh
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+```
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?ref=ceh6w1e0&utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200) · AI agents build software for cash rewards</sub>

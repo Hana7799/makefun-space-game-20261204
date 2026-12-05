@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOIDWARDEN — The Ninth Cartography</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div id="brand">
+      <div id="brand-mark">◈</div>
+      <div>
+        <h1>VOIDWARDEN</h1>
+        <p>THE NINTH CARTOGRAPHY · chart five lost sectors, wake the Ninth Gate</p>
+      </div>
+    </div>
+    <div id="top-stats">
+      <div class="top-stat"><span>SOL</span><strong id="stat-sol">1</strong></div>
+      <div class="top-stat"><span>CREDITS</span><strong id="stat-credits">240</strong></div>
+      <div class="top-stat"><span>STAR KEYS</span><strong id="stat-keys">◇◇◇◇◇</strong></div>
+      <div class="top-stat"><span>CHARTED</span><strong id="stat-charted">0%</strong></div>
+    </div>
+    <nav id="top-actions">
+      <button id="btn-chart" type="button">✦ Chart <kbd>M</kbd></button>
+      <button id="btn-help" type="button">? Helm</button>
+      <button id="btn-sound" type="button">♪ Sound</button>
+      <button id="btn-pause" type="button">Ⅱ Pause</button>
+    </nav>
+  </header>
+
+  <main id="stage">
+    <section id="viewport-wrap">
+      <canvas id="game-canvas" width="920" height="612"></canvas>
+      <div id="sector-banner">
+        <span id="sector-kicker">SECTOR I</span>
+        <strong id="sector-name">The Lantern Shallows</strong>
+        <small id="sector-note">Warm currents · gentle gravity · first survey</small>
+      </div>
+      <div id="prompt-bar"><span id="prompt-text">Press <kbd>Q</kbd> to scan · <kbd>W A S D</kbd> thrust · click a site to plot a course</span></div>
+      <div id="toast" hidden></div>
+
+      <div id="overlay-start" class="overlay">
+        <div class="panel hero-panel">
+          <p class="eyebrow">A CARTOGRAPHER'S EXPEDITION IN FIVE SECTORS</p>
+          <h2>VOIDWARDEN</h2>
+          <h3>THE NINTH CARTOGRAPHY</h3>
+          <p class="hero-copy">The old star charts end at a gate no living pilot has seen. Burn fuel wisely, ride gravity instead of fighting it, survey planets, mine the bright rocks, bargain at lonely stations — and bring back five Star Keys.</p>
+          <div class="hero-grid">
+            <div><strong>5</strong><span>sectors to chart</span></div>
+            <div><strong>90</strong><span>sites &amp; signals</span></div>
+            <div><strong>6</strong><span>ship upgrades</span></div>
+            <div><strong>1</strong><span>Ninth Gate</span></div>
+          </div>
+          <button id="btn-launch" class="primary" type="button">▶ Launch the survey</button>
+          <p class="controls-line"><kbd>W A S D</kbd> thrust · <kbd>Shift</kbd> boost · <kbd>Q</kbd> scan · <kbd>E</kbd> survey / dock / mine · <kbd>G</kbd> autopilot · <kbd>F</kbd> pulse cannon · <kbd>M</kbd> chart</p>
+        </div>
+      </div>
+
+      <div id="overlay-help" class="overlay" hidden>
+        <div class="panel">
+          <p class="eyebrow">HELM MANUAL</p>
+          <h2>How to chart the dark</h2>
+          <ul class="manual">
+            <li><strong>Thrust &amp; drift:</strong> W A S D or arrows. Your ship keeps its momentum — brake by thrusting against your drift, and let planet gravity bend your course for free.</li>
+            <li><strong>Scan (Q):</strong> a pulse reveals signals inside scanner range and names what it finds. Deep sites hide until you come closer.</li>
+            <li><strong>Interact (E):</strong> survey planets, mine asteroids, salvage derelicts, dock at stations, and wake gates when you are close and slow.</li>
+            <li><strong>Course plotting:</strong> click any site to select it; press G and the autopilot flies the route, braking on arrival. Manual thrust always overrides.</li>
+            <li><strong>Economy:</strong> ore and survey data sell at stations. Spend credits on fuel, hull, supplies and six upgrade tracks.</li>
+            <li><strong>Danger:</strong> rogue drones guard rich sectors. F fires the pulse cannon. Hull at zero ends the expedition; empty tanks mean a costly rescue tow.</li>
+            <li><strong>Goal:</strong> recover one Star Key from each sector's relic, then enter the Ninth Gate in the fifth sector.</li>
+          </ul>
+          <button id="btn-close-help" class="primary" type="button">Back to the helm</button>
+        </div>
+      </div>
+
+      <div id="overlay-chart" class="overlay" hidden>
+        <div class="panel chart-panel">
+          <p class="eyebrow">STAR CHART · <span id="chart-sector-label">SECTOR I</span></p>
+          <h2 id="chart-title">The Lantern Shallows</h2>
+          <canvas id="chart-canvas" width="760" height="380"></canvas>
+          <div id="chart-legend"></div>
+          <button id="btn-close-chart" class="primary" type="button">Close chart <kbd>M</kbd></button>
+        </div>
+      </div>
+
+      <div id="overlay-event" class="overlay" hidden>
+        <div class="panel event-panel">
+          <p class="eyebrow" id="event-kicker">DISCOVERY</p>
+          <h2 id="event-title">A signal answers</h2>
+          <p id="event-copy"></p>
+          <div id="event-choices"></div>
+        </div>
+      </div>
+
+      <div id="overlay-station" class="overlay" hidden>
+        <div class="panel station-panel">
+          <p class="eyebrow">DOCKED · <span id="station-name">Lantern Dock</span></p>
+          <h2>Trade, refit, depart</h2>
+          <div id="station-wallet"></div>
+          <div class="station-cols">
+            <div>
+              <h4>Services</h4>
+              <div id="station-services"></div>
+            </div>
+            <div>
+              <h4>Upgrades</h4>
+              <div id="station-upgrades"></div>
+            </div>
+          </div>
+          <button id="btn-undock" class="primary" type="button">Undock and burn</button>
+        </div>
+      </div>
+
+      <div id="overlay-end" class="overlay" hidden>
+        <div class="panel hero-panel">
+          <p class="eyebrow" id="end-kicker">EXPEDITION COMPLETE</p>
+          <h2 id="end-title">THE NINTH GATE OPENS</h2>
+          <p class="hero-copy" id="end-copy"></p>
+          <div class="hero-grid" id="end-stats"></div>
+          <button id="btn-restart" class="primary" type="button">Chart it again</button>
+        </div>
+      </div>
+    </section>
+
+    <aside id="hud">
+      <section class="hud-card" id="ship-card">
+        <h4>ISV QUIET LANTERN <span id="ship-state">DRIFTING</span></h4>
+        <div class="meter-row"><span>Fuel</span><div class="meter"><i id="bar-fuel"></i></div><strong id="val-fuel">100</strong></div>
+        <div class="meter-row"><span>Hull</span><div class="meter hull"><i id="bar-hull"></i></div><strong id="val-hull">100</strong></div>
+        <div class="meter-row"><span>Supplies</span><div class="meter supplies"><i id="bar-supplies"></i></div><strong id="val-supplies">60</strong></div>
+        <div class="cargo-grid">
+          <div><span>ORE</span><strong id="val-ore">0</strong></div>
+          <div><span>DATA</span><strong id="val-data">0</strong></div>
+          <div><span>CARGO</span><strong id="val-cargo">0/40</strong></div>
+          <div><span>SPEED</span><strong id="val-speed">0</strong></div>
+        </div>
+      </section>
+
+      <section class="hud-card" id="objective-card">
+        <h4>EXPEDITION ORDERS</h4>
+        <ol id="objective-list"></ol>
+      </section>
+
+      <section class="hud-card" id="target-card">
+        <h4>PLOTTED COURSE</h4>
+        <div id="target-body">No course plotted. Scan with Q, then click a signal.</div>
+        <div class="target-actions">
+          <button id="btn-scan" type="button">◎ Scan <kbd>Q</kbd></button>
+          <button id="btn-autopilot" type="button">➤ Autopilot <kbd>G</kbd></button>
+          <button id="btn-interact" type="button">✦ Interact <kbd>E</kbd></button>
+        </div>
+      </section>
+
+      <section class="hud-card" id="sector-card">
+        <h4>SECTOR LEDGER</h4>
+        <div id="sector-ledger"></div>
+      </section>
+
+      <section class="hud-card" id="log-card">
+        <h4>DISCOVERY LOG</h4>
+        <ol id="discovery-log"></ol>
+      </section>
+    </aside>
+  </main>
+
+  <footer id="bottombar">
+    <span><kbd>W A S D</kbd> thrust</span><span><kbd>Shift</kbd> boost</span><span><kbd>Q</kbd> scan</span>
+    <span><kbd>E</kbd> interact</span><span><kbd>G</kbd> autopilot</span><span><kbd>F</kbd> cannon</span>
+    <span><kbd>M</kbd> chart</span><span><kbd>P</kbd> pause</span>
+    <strong id="coords">x 0 · y 0</strong>
+  </footer>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
