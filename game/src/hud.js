@@ -136,13 +136,13 @@ export function hideOverlays() {
 export function renderStation(game, station, actions) {
   $('station-name').textContent = station.name;
   $('station-wallet').textContent =
-    `${fmt(game.credits)} credits · fuel ${fmt(game.fuel)}/${game.maxFuel} · hull ${fmt(game.hull)}/${game.maxHull} · ore ${fmt(game.ore)} · data ${fmt(game.data)}`;
+    `${fmt(game.credits)} credits · fuel ${fmt(game.fuel)}/${game.maxFuel} · hull ${fmt(game.hull)}/${game.maxHull} · ore ${fmt(game.ore)}×9=${fmt(game.ore * 9)} cr · data ${fmt(game.data)}×13=${fmt(game.data * 13)} cr · sell-all = ${fmt(game.ore * 9 + game.data * 13)} cr`;
   const services = [
     { id: 'refuel', name: '⛽ Refuel to full', hint: `${Math.max(0, Math.ceil((game.maxFuel - game.fuel) * 0.55))} credits`, disabled: game.fuel >= game.maxFuel - 1 },
     { id: 'repair', name: '⛨ Repair hull', hint: `${Math.max(0, Math.ceil((game.maxHull - game.hull) * 0.8))} credits`, disabled: game.hull >= game.maxHull - 1 },
     { id: 'supplies', name: '▣ Restock supplies +40', hint: '45 credits', disabled: game.supplies >= 99 },
-    { id: 'sell-ore', name: `◆ Sell ore (${fmt(game.ore)})`, hint: `${fmt(game.ore * 9)} credits`, disabled: game.ore <= 0 },
-    { id: 'sell-data', name: `✦ Sell survey data (${fmt(game.data)})`, hint: `${fmt(game.data * 13)} credits`, disabled: game.data <= 0 },
+    { id: 'sell-ore', name: `◆ Sell ore (${fmt(game.ore)})`, hint: `${fmt(game.ore)} × 9 cr = ${fmt(game.ore * 9)} credits`, disabled: game.ore <= 0 },
+    { id: 'sell-data', name: `✦ Sell survey data (${fmt(game.data)})`, hint: `${fmt(game.data)} × 13 cr = ${fmt(game.data * 13)} credits`, disabled: game.data <= 0 },
   ];
   $('station-services').innerHTML = services.map((service) => `
     <button class="shop-row" data-service="${service.id}" ${service.disabled ? 'disabled' : ''}>

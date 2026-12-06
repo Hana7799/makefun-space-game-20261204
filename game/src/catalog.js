@@ -12,7 +12,7 @@ export const SECTORS = [
   {
     name: 'The Lantern Shallows',
     note: 'Warm currents · gentle gravity · first survey',
-    nebula: ['#0d3a5c', '#0a5a63', '#123f2e'],
+    nebula: ['#14608f', '#0e8a7d', '#1a6e46'],
     starTint: '#ffe9b8',
     hazard: 0,
     droneCount: 0,
@@ -21,7 +21,7 @@ export const SECTORS = [
   {
     name: 'Vesper Reach',
     note: 'Violet dusk lanes · richer ore · first rogues',
-    nebula: ['#2a1a5e', '#4a1e63', '#123a5e'],
+    nebula: ['#4a2a9e', '#7d2a8f', '#1a5a8f'],
     starTint: '#e6d4ff',
     hazard: 1,
     droneCount: 2,
@@ -30,7 +30,7 @@ export const SECTORS = [
   {
     name: 'The Ember Shoals',
     note: 'Hot dust, bright rocks · gravity bites here',
-    nebula: ['#5e2410', '#6e3410', '#3a1430'],
+    nebula: ['#9e3d14', '#b85c14', '#6e1e52'],
     starTint: '#ffd9a8',
     hazard: 2,
     droneCount: 3,
@@ -39,7 +39,7 @@ export const SECTORS = [
   {
     name: 'Choir of Ice',
     note: 'Frozen harmonics · thin supplies, deep data',
-    nebula: ['#0d3a52', '#14506e', '#1a2a63'],
+    nebula: ['#146e8f', '#1e7fae', '#2a3a9e'],
     starTint: '#c8f2ff',
     hazard: 3,
     droneCount: 4,
@@ -48,7 +48,7 @@ export const SECTORS = [
   {
     name: 'The Ninth Approach',
     note: 'The charts end here · the Gate is listening',
-    nebula: ['#1a0d3a', '#3a1452', '#0d2a4a'],
+    nebula: ['#341a6e', '#5e1e7d', '#144a7d'],
     starTint: '#ffe9b8',
     hazard: 4,
     droneCount: 5,
@@ -130,6 +130,28 @@ export const UPGRADES = [
   { id: 'plating', name: 'Warden Plating', icon: '⛨', blurb: '+30 max hull per rank', base: 95 },
   { id: 'cargo', name: 'Wide Hold', icon: '▣', blurb: '+25 cargo space per rank', base: 70 },
   { id: 'laser', name: 'Harvest Laser', icon: '✦', blurb: '+60% mining yield, stronger cannon', base: 100 },
+  { id: 'aegis', name: 'Aegis Shield', icon: '⬡', blurb: 'Blocks a rogue bolt, recharges faster per rank', base: 110 },
+  { id: 'tractor', name: 'Tractor Array', icon: '⌖', blurb: '+30% ace bounties & salvage per rank', base: 95 },
+];
+
+// Fourteen rogue aces guard the rich lanes — every one named, priced and
+// answerable on screen. Sector I is kind; the other four are not.
+export const ACE_ROSTER = [
+  [], // The Lantern Shallows: no rogues
+  ['VESK “Lantern-Thief”', 'MORA “Violet Toll”'],
+  ['KADE “Ember Jackal”', 'SABLE “Hot Dust”', 'RUE “Nine Lives”'],
+  ['ISOLDE “Ice Choir”', 'FENN “Glass Fang”', 'ORLA “Slow Lightning”', 'TAM “Widow-Maker”'],
+  ['THE NINTH WARDEN', 'CASSIAN “Gatekeeper”', 'YARA “Last Ledger”', 'NOCT “Folded Hour”', 'ESME “Star-Key Hunter”'],
+];
+
+export const SQUALL_NAMES = [
+  'The Warm Current', 'Lantern Drift', 'Vesper Crosswind', 'The Violet Lane',
+  'Ember Updraft', 'The Hot Shear', 'Choir Harmonic', 'The Frozen River',
+  'Ninth Slipstream', 'The Listening Wind',
+];
+
+export const COMET_NAMES = [
+  'Comet Aurelia', 'Comet Vesperine', 'Comet Emberfall', 'Comet Isolde', 'Comet Nona',
 ];
 
 export const EVENT_DECK = [
@@ -176,6 +198,33 @@ export const EVENT_DECK = [
     choices: [
       { label: 'Study the charts', hint: 'Reveal every site in this sector', effect: 'charts' },
       { label: 'Take the brass instruments', hint: 'Credits, and a strange chill', effect: 'instruments' },
+    ],
+  },
+  {
+    kicker: 'SIGNAL',
+    title: 'A distress call from yourself',
+    copy: 'The voice on the channel is yours, older, warning you off a lane you have not flown yet — then, faintly, it starts giving you stock tips.',
+    choices: [
+      { label: 'Heed the warning', hint: 'Safe data, small fuel cost', effect: 'log' },
+      { label: 'Trade on the tips', hint: 'Valuable salvage, something shifts', effect: 'clocks' },
+    ],
+  },
+  {
+    kicker: 'ANOMALY',
+    title: 'The gravity garden',
+    copy: 'Rocks hang in perfect rows, each one humming a different note. Together they play the sector\'s chart as a chord.',
+    choices: [
+      { label: 'Listen to the whole chord', hint: 'Reveal every site in this sector', effect: 'charts' },
+      { label: 'Harvest the humming rocks', hint: 'Ore and credits, the chord fades', effect: 'harvest' },
+    ],
+  },
+  {
+    kicker: 'DERELICT',
+    title: 'The ace\'s abandoned cockpit',
+    copy: 'A rogue ace left in a hurry: bounty chits, a half-eaten meal, and a flight recorder still warm with somebody else\'s best maneuvers.',
+    choices: [
+      { label: 'Take the bounty chits', hint: 'Credits, and a strange chill', effect: 'instruments' },
+      { label: 'Study the flight recorder', hint: 'Data, no risk', effect: 'manifest' },
     ],
   },
 ];

@@ -5,7 +5,7 @@
 import { makeRng, clamp, dist, hashUnit } from './rng.js';
 import {
   WORLD, SECTORS, PLANET_NAMES, MOON_NAMES, STATION_NAMES, DERELICT_NAMES,
-  ANOMALY_NAMES, ASTEROID_NAMES, RELIC_NAMES, PLANET_TRAITS,
+  ANOMALY_NAMES, ASTEROID_NAMES, RELIC_NAMES, PLANET_TRAITS, SQUALL_NAMES, COMET_NAMES,
 } from './catalog.js';
 
 const PLANET_PALETTES = [
@@ -80,19 +80,19 @@ export function generateWorld(seed = 20261204) {
     sites.push(station);
 
     for (let i = 0; i < 5; i++) {
-      add('planet', planetNames[planetAt++ % planetNames.length], { radius: rng.range(46, 78) });
+      add('planet', planetNames[planetAt++ % planetNames.length], { radius: rng.range(58, 94) });
     }
     for (let i = 0; i < 3; i++) {
-      add('moon', moonNames[moonAt++ % moonNames.length], { radius: rng.range(24, 38) }, 280);
+      add('moon', moonNames[moonAt++ % moonNames.length], { radius: rng.range(30, 46) }, 280);
     }
     for (let i = 0; i < 3; i++) {
-      add('asteroid', asteroidNames[asteroidAt++ % asteroidNames.length], { radius: 52 }, 300);
+      add('asteroid', asteroidNames[asteroidAt++ % asteroidNames.length], { radius: 62 }, 300);
     }
     for (let i = 0; i < 2; i++) {
-      add('derelict', derelictNames[derelictAt++ % derelictNames.length], { radius: 30 }, 300);
+      add('derelict', derelictNames[derelictAt++ % derelictNames.length], { radius: 38 }, 300);
     }
     for (let i = 0; i < 2; i++) {
-      add('anomaly', anomalyNames[anomalyAt++ % anomalyNames.length], { radius: 44 }, 340);
+      add('anomaly', anomalyNames[anomalyAt++ % anomalyNames.length], { radius: 54 }, 340);
     }
     if (sectorIndex > 0) {
       add('station', STATION_NAMES[5 + ((sectorIndex - 1) % 3)], { radius: 40 }, 520);
@@ -101,32 +101,45 @@ export function generateWorld(seed = 20261204) {
     // The relic: far corner, the sector's Star Key.
     const relicPoint = { x: WORLD.width - rng.range(320, 560), y: rng.range(300, 560) };
     placed.push(relicPoint);
-    sites.push(makeSite(rng, sectorIndex, 'relic', RELIC_NAMES[sectorIndex], relicPoint, { radius: 42 }));
+    sites.push(makeSite(rng, sectorIndex, 'relic', RELIC_NAMES[sectorIndex], relicPoint, { radius: 50 }));
 
     // Warp gate onward (or the Ninth Gate itself in the last sector).
     if (sectorIndex < SECTORS.length - 1) {
       const gatePoint = { x: WORLD.width - 300, y: WORLD.height - 340 };
-      sites.push(makeSite(rng, sectorIndex, 'gate', `Gate to ${SECTORS[sectorIndex + 1].name}`, gatePoint, { radius: 48 }));
+      sites.push(makeSite(rng, sectorIndex, 'gate', `Gate to ${SECTORS[sectorIndex + 1].name}`, gatePoint, { radius: 60 }));
     } else {
       const ninthPoint = { x: WORLD.width - 380, y: 420 };
-      sites.push(makeSite(rng, sectorIndex, 'ninth', 'The Ninth Gate', ninthPoint, { radius: 74 }));
+      sites.push(makeSite(rng, sectorIndex, 'ninth', 'The Ninth Gate', ninthPoint, { radius: 98 }));
     }
 
     // Ambient dressing: nebula blobs, dust lanes, background stars.
-    const nebulae = Array.from({ length: 9 }, () => ({
+    const nebulae = Array.from({ length: 18 }, () => ({
       x: rng.range(0, WORLD.width), y: rng.range(0, WORLD.height),
-      r: rng.range(260, 640), tone: rng.int(0, 2), alpha: rng.range(0.1, 0.24),
+      r: rng.range(320, 780), tone: rng.int(0, 2), alpha: rng.range(0.22, 0.42),
     }));
-    const stars = Array.from({ length: 420 }, () => ({
+    const stars = Array.from({ length: 950 }, () => ({
       x: rng.range(0, WORLD.width), y: rng.range(0, WORLD.height),
-      r: rng.range(0.6, 2.4), tw: rng.range(0, Math.PI * 2),
+      r: rng.range(0.7, 3.1), tw: rng.range(0, Math.PI * 2),
     }));
-    const rocks = Array.from({ length: 130 }, () => ({
+    const rocks = Array.from({ length: 230 }, () => ({
       x: rng.range(0, WORLD.width), y: rng.range(0, WORLD.height),
       r: rng.range(2, 9), spin: rng.range(0, Math.PI * 2),
     }));
 
-    return { ...definition, index: sectorIndex, sites, nebulae, stars, rocks, home };
+    // Two ion squalls per sector: ride one for free drift, no fuel burned.
+    const squalls = [0, 1].map((i) => ({
+      name: SQUALL_NAMES[sectorIndex * 2 + i],
+      x: rng.range(500, WORLD.width - 500), y: rng.range(420, WORLD.height - 420),
+      r: rng.range(300, 430), angle: rng.range(0, Math.PI * 2), seed: rng.range(0, 9),
+    }));
+    // One named comet train crosses each sector; intercept it for ice.
+    const comet = {
+      name: COMET_NAMES[sectorIndex],
+      x: rng.range(0, WORLD.width), y: rng.range(300, WORLD.height - 300),
+      vx: rng.range(55, 95) * (rng.chance(0.5) ? 1 : -1), vy: rng.range(-26, 26),
+      harvestedAt: -999,
+    };
+    return { ...definition, index: sectorIndex, sites, nebulae, stars, rocks, squalls, comet, home };
   });
 
   return { seed, sectors };

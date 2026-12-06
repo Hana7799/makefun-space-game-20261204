@@ -7,8 +7,9 @@
 **VOIDWARDEN — The Ninth Cartography.** A space exploration game about routes:
 fuel, gravity, drift, and the discipline of writing down what you found. Chart
 five lost sectors and ninety-four sites, survey ringed planets, mine the bright
-rocks, salvage quiet derelicts, bargain at lonely stations, outfly rogue
-drones, recover five Star Keys — and wake the Ninth Gate.
+rocks, salvage quiet derelicts, bargain at lonely stations, outfly fourteen
+named rogue aces, ride ten ion squalls, intercept five comet trains, recover
+five Star Keys — and wake the Ninth Gate.
 
 - **5 sectors**, each with its own palette, hazards and economy: The Lantern
   Shallows, Vesper Reach, The Ember Shoals, Choir of Ice, The Ninth Approach.
@@ -19,12 +20,16 @@ drones, recover five Star Keys — and wake the Ninth Gate.
   for free, scan pulses that resolve unknown signals, click-to-plot courses
   with an autopilot that brakes on arrival.
 - **An economy that bites**: fuel, hull, supplies, ore, survey data, credits,
-  cargo space, **6 upgrade tracks × 4 ranks** (Ion Sails, Deep Scanner, Long
-  Tanks, Warden Plating, Wide Hold, Harvest Laser), rescue tows for the
-  careless, and a discovery log that remembers everything.
-- **Rogue drones** guard the rich sectors — 0 in the Shallows, 5 at the Gate —
-  named and ranged on screen with the counter that stops them. Five choice
-  events hide in the anomalies and derelicts.
+  cargo space, **8 upgrade tracks × 4 ranks** (Ion Sails, Deep Scanner, Long
+  Tanks, Warden Plating, Wide Hold, Harvest Laser, Aegis Shield, Tractor
+  Array), rescue tows for the careless, and a discovery log that remembers
+  everything. Station prices show their math: ore ×9, data ×13, sell-all total.
+- **14 named rogue aces** guard the rich sectors — 0 in the Shallows, 5 at the
+  Gate, THE NINTH WARDEN last — each named, ranged, hull-barred and priced
+  with a bounty on screen, plus the counter that stops them. **10 ion
+  squalls** carry you for free drift with no fuel burned; **5 named comet
+  trains** pay ice, supplies and data to whoever intercepts them. **8 choice
+  events** hide in the anomalies and derelicts.
 - **Synthesized sound**, zero assets, zero network: every tone is drawn live
   with WebAudio, every planet is painted by code.
 

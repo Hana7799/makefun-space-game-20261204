@@ -4,7 +4,7 @@
 // five Star Keys, one gate that only opens for a finished chart.
 
 import { clamp, dist, angleTo, turnToward, fmt, romanNumeral } from './rng.js';
-import { WORLD, SITE_KINDS, DISCOVERY_LINES, EVENT_DECK, UPGRADES } from './catalog.js';
+import { WORLD, SITE_KINDS, DISCOVERY_LINES, EVENT_DECK, UPGRADES, ACE_ROSTER } from './catalog.js';
 import { generateWorld, nearestSite } from './world.js';
 import { drawScene, drawChart, makeCamera } from './render.js';
 import {
@@ -36,7 +36,8 @@ const game = {
   hull: 100, maxHull: 100,
   supplies: 60,
   ore: 0, data: 0, cargoCap: 40,
-  upgrades: { engine: 0, scanner: 0, tanks: 0, plating: 0, cargo: 0, laser: 0 },
+  upgrades: { engine: 0, scanner: 0, tanks: 0, plating: 0, cargo: 0, laser: 0, aegis: 0, tractor: 0 },
+  shieldTimer: 0, squallToastAt: -99,
   selectedId: null,
   waypoint: null,
   autopilot: false,
@@ -103,11 +104,15 @@ function spawnDrones() {
   const definition = sector();
   game.drones = [];
   const anchors = definition.sites.filter((site) => ['relic', 'asteroid', 'derelict'].includes(site.kind));
+  const roster = ACE_ROSTER[game.sectorIndex] || [];
   for (let i = 0; i < definition.droneCount; i++) {
     const anchor = anchors[i % anchors.length];
+    const hp = 4 + game.sectorIndex + i;
     game.drones.push({
-      x: anchor.x + 190 + i * 60, y: anchor.y - 130 + i * 70,
-      vx: 0, vy: 0, angle: 0, hp: 3 + game.sectorIndex, seed: i * 1.37,
+      x: anchor.x + 210 + i * 70, y: anchor.y - 150 + i * 80,
+      vx: 0, vy: 0, angle: 0, hp, hpMax: hp, seed: i * 1.37,
+      name: roster[i] || 'ROGUE ACE',
+      bounty: 60 + game.sectorIndex * 45 + i * 35,
       fireTimer: 1 + i * 0.4, anchorId: anchor.id,
     });
   }
@@ -277,7 +282,7 @@ function surveyPlanet(site) {
 function mineAsteroid(site) {
   if (site.depleted) { toast('The field is picked clean', 'Bright rocks elsewhere, Warden.'); return; }
   site.minesLeft = (site.minesLeft ?? 2) - 1;
-  const yieldOre = Math.round((7 + site.richness) * (1 + game.upgrades.laser * 0.6));
+  const yieldOre = Math.round((7 + site.richness) * (1 + game.upgrades.laser * 0.6 + game.upgrades.tractor * 0.15));
   gainCargo('ore', yieldOre, site);
   game.stats.mined++;
   burst(site.x, site.y, '#ffb37d', 22, 170);
@@ -319,9 +324,12 @@ function recoverRelic(site) {
   // Guardians wake for every key after the first sector.
   if (game.sectorIndex > 0) {
     for (let i = 0; i < 2; i++) {
+      const hp = 4 + game.sectorIndex + i;
       game.drones.push({
-        x: site.x + (i ? 260 : -260), y: site.y + (i ? -160 : 160),
-        vx: 0, vy: 0, angle: 0, hp: 3 + game.sectorIndex, seed: i * 2.1, fireTimer: 1.4,
+        x: site.x + (i ? 280 : -280), y: site.y + (i ? -180 : 180),
+        vx: 0, vy: 0, angle: 0, hp, hpMax: hp, seed: i * 2.1, fireTimer: 1.4,
+        name: (ACE_ROSTER[game.sectorIndex] || [])[i] || 'RELIC GUARDIAN',
+        bounty: 90 + game.sectorIndex * 50 + i * 40,
       });
     }
   }
@@ -688,6 +696,30 @@ function updateShip(dt) {
     }
   }
 
+  // Ion squalls: ride the current for free drift, no fuel burned.
+  for (const squall of sector().squalls || []) {
+    const dx = (ship.x - squall.x) / squall.r;
+    const dy = (ship.y - squall.y) / (squall.r * 0.52);
+    if (dx * dx + dy * dy < 1) {
+      accelX += Math.cos(squall.angle) * 235;
+      accelY += Math.sin(squall.angle) * 235;
+      if (game.time - game.squallToastAt > 14) {
+        game.squallToastAt = game.time;
+        toast(`≋ Riding ${squall.name}`, 'Ion squall current — free drift, no fuel burned.');
+        floater(ship.x, ship.y - 66, '≋ SQUALL CURRENT · FREE DRIFT', '#a8ffe9');
+      }
+      if (Math.random() < 0.5) {
+        game.particles.push({
+          x: ship.x + (Math.random() - 0.5) * 90, y: ship.y + (Math.random() - 0.5) * 60,
+          vx: Math.cos(squall.angle) * 260, vy: Math.sin(squall.angle) * 260,
+          r: 2 + Math.random() * 2.4, color: '#a8ffe9', life: 0.55, maxLife: 0.55,
+        });
+      }
+    }
+  }
+  game.shieldTimer = Math.max(0, game.shieldTimer - dt);
+  ship.shieldReady = game.upgrades.aegis > 0 && game.shieldTimer <= 0;
+
   ship.vx += accelX * dt;
   ship.vy += accelY * dt;
   const damping = Math.exp(-0.1 * dt);
@@ -709,6 +741,34 @@ function updateShip(dt) {
   if (game.fuel <= 0 && speed < 34 && game.mode === 'play') {
     const station = sector().sites.find((site) => site.kind === 'station');
     if (dist(ship.x, ship.y, station.x, station.y) > 320) rescueTow();
+  }
+}
+
+function updateComet(dt) {
+  const comet = sector().comet;
+  if (!comet) return;
+  comet.x += comet.vx * dt;
+  comet.y += comet.vy * dt;
+  if (comet.x < -160) comet.x = WORLD.width + 160;
+  if (comet.x > WORLD.width + 160) comet.x = -160;
+  if (comet.y < 140 || comet.y > WORLD.height - 140) comet.vy *= -1;
+  comet.y = clamp(comet.y, 140, WORLD.height - 140);
+  if (Math.random() < 0.8) {
+    game.particles.push({
+      x: comet.x + (Math.random() - 0.5) * 26, y: comet.y + (Math.random() - 0.5) * 26,
+      vx: -comet.vx * 0.7, vy: -comet.vy * 0.7,
+      r: 1.8 + Math.random() * 2.6, color: '#c8f2ff', life: 0.8, maxLife: 0.8,
+    });
+  }
+  // Intercept: fly through the head to harvest comet ice.
+  if (dist(comet.x, comet.y, game.ship.x, game.ship.y) < 92 && game.time - comet.harvestedAt > 45) {
+    comet.harvestedAt = game.time;
+    game.supplies = Math.min(100, game.supplies + 18);
+    gainCargo('data', 6, null);
+    burst(comet.x, comet.y, '#c8f2ff', 44, 220);
+    floater(game.ship.x, game.ship.y - 70, `☄ ${comet.name} ice · +18 supplies · +6 data`, '#c8f2ff');
+    logEntry(game, `${comet.name} intercepted`, '+18 supplies, +6 data from comet ice', 'good');
+    sound.discover();
   }
 }
 
@@ -751,26 +811,35 @@ function updateBolts(dt) {
     let consumed = bolt.life <= 0;
     if (!consumed && bolt.friendly) {
       for (const drone of game.drones) {
-        if (dist(bolt.x, bolt.y, drone.x, drone.y) < 26) {
+        if (dist(bolt.x, bolt.y, drone.x, drone.y) < 44) {
           consumed = true;
           drone.hp -= 1 + game.upgrades.laser * 0.5;
           burst(drone.x, drone.y, '#ff7d9c', 12, 150);
           if (drone.hp <= 0) {
             drone.dead = true;
             game.stats.dronesDown++;
-            game.credits += 35;
-            floater(drone.x, drone.y - 30, '+35 credits salvage');
-            burst(drone.x, drone.y, '#ffc95e', 34, 220);
-            logEntry(game, 'Rogue drone down', '+35 credits of warm salvage', 'good');
+            const paid = Math.round((drone.bounty || 35) * (1 + game.upgrades.tractor * 0.3));
+            game.credits += paid;
+            floater(drone.x, drone.y - 44, `☠ ${drone.name || 'ACE'} DOWN · +${paid} cr BOUNTY`);
+            burst(drone.x, drone.y, '#ffc95e', 52, 260);
+            burst(drone.x, drone.y, '#ff7d9c', 36, 200);
+            logEntry(game, `${drone.name || 'Rogue ace'} down`, `+${paid} credits bounty claimed`, 'good');
             sound.coin();
           }
           break;
         }
       }
     }
-    if (!consumed && !bolt.friendly && dist(bolt.x, bolt.y, game.ship.x, game.ship.y) < 25) {
+    if (!consumed && !bolt.friendly && dist(bolt.x, bolt.y, game.ship.x, game.ship.y) < 34) {
       consumed = true;
-      damageHull(6 + game.sectorIndex, 'Rogue fire found the Lantern\'s heart.');
+      if (game.upgrades.aegis > 0 && game.shieldTimer <= 0) {
+        game.shieldTimer = Math.max(2.2, 7 - game.upgrades.aegis * 1.2);
+        burst(game.ship.x, game.ship.y, '#7dffd4', 26, 190);
+        floater(game.ship.x, game.ship.y - 62, '⬡ AEGIS BLOCKED THE BOLT', '#7dffd4');
+        sound.discover();
+      } else {
+        damageHull(6 + game.sectorIndex, 'Rogue fire found the Lantern\'s heart.');
+      }
     }
     if (!consumed) survivors.push(bolt);
   }
@@ -817,6 +886,7 @@ function update(dt) {
   game.time += dt;
   if (game.mode === 'play' && !game.paused) {
     updateShip(dt);
+    updateComet(dt);
     updateDrones(dt);
     updateBolts(dt);
     updateScan(dt);
@@ -893,20 +963,24 @@ function stageShot(name) {
     planet.discovered = true;
     planet.surveyed = true;
     planet.ringed = true;
-    planet.radius = 78;
+    planet.radius = 108;
+    planet.x = 1780; planet.y = 1020;
     const moon = sites.find((site) => site.kind === 'moon');
     moon.discovered = true; moon.surveyed = true;
-    moon.x = planet.x - 470; moon.y = planet.y - 235;
+    moon.x = planet.x - 610; moon.y = planet.y + 210; moon.radius = 42;
     const rocks = sites.find((site) => site.kind === 'asteroid');
     rocks.discovered = true;
-    rocks.x = planet.x + 250; rocks.y = planet.y + 275;
+    rocks.x = planet.x + 160; rocks.y = planet.y + 340;
     const derelict = sites.find((site) => site.kind === 'derelict');
     derelict.discovered = true;
-    derelict.x = planet.x - 505; derelict.y = planet.y + 115;
+    derelict.x = planet.x - 500; derelict.y = planet.y + 380;
     const relic = sites.find((site) => site.kind === 'relic');
     relic.discovered = true;
-    game.ship.x = planet.x - 215;
-    game.ship.y = planet.y + 150;
+    // Pose the lane: unstaged sites wait far south, out of the action frame.
+    sites.filter((site) => ![planet, moon, rocks, derelict, relic].includes(site))
+      .forEach((site, i) => { site.x = 350 + i * 230; site.y = 2220; });
+    game.ship.x = planet.x - 250;
+    game.ship.y = planet.y + 165;
     game.ship.vx = 150;
     game.ship.vy = -105;
     game.ship.angle = Math.atan2(-105, 150);
@@ -918,43 +992,49 @@ function stageShot(name) {
     game.hull = 71; game.maxHull = 130;
     game.supplies = 44; game.ore = 16; game.data = 28;
     game.credits = 842; game.sol = 14; game.cargoCap = 65;
-    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 1, laser: 2 };
+    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 1, laser: 2, aegis: 2, tractor: 1 };
     const sx = game.ship.x, sy = game.ship.y;
     const aimAt = (x, y) => Math.atan2(sy - y, sx - x);
     game.drones = [
-      { x: sx + 335, y: sy - 165, vx: -60, vy: 45, angle: aimAt(sx + 335, sy - 165), hp: 8, seed: 0.4, fireTimer: 0.9 },
-      { x: sx + 485, y: sy + 55, vx: -45, vy: -30, angle: aimAt(sx + 485, sy + 55), hp: 6, seed: 1.7, fireTimer: 1.3 },
-      { x: sx - 255, y: sy - 195, vx: 55, vy: 40, angle: aimAt(sx - 255, sy - 195), hp: 5, seed: 3.1, fireTimer: 1.1 },
-      { x: sx + 840, y: sy - 520, vx: -30, vy: 55, angle: aimAt(sx + 840, sy - 520), hp: 6, seed: 4.6, fireTimer: 1.6 },
+      { x: sx + 355, y: sy - 35, vx: -60, vy: 45, angle: aimAt(sx + 355, sy - 35), hp: 5, hpMax: 9, seed: 0.4, fireTimer: 0.9, name: 'ISOLDE “Ice Choir”', bounty: 275 },
+      { x: sx + 110, y: sy + 220, vx: -45, vy: -30, angle: aimAt(sx + 110, sy + 220), hp: 7, hpMax: 8, seed: 1.7, fireTimer: 1.3, name: 'FENN “Glass Fang”', bounty: 240 },
+      { x: sx - 265, y: sy - 145, vx: 55, vy: 40, angle: aimAt(sx - 265, sy - 145), hp: 6, hpMax: 7, seed: 3.1, fireTimer: 1.1, name: 'ORLA “Slow Lightning”', bounty: 205 },
     ];
+    // Squall river + comet train share the frame: every system legible.
+    sector().squalls[0].x = sx - 30; sector().squalls[0].y = sy + 150;
+    sector().squalls[0].angle = -0.5; sector().squalls[0].r = 380;
+    sector().squalls[1].x = sx - 700; sector().squalls[1].y = sy - 500;
+    sector().comet.x = sx - 335; sector().comet.y = sy - 212;
+    sector().comet.vx = 85; sector().comet.vy = 16; sector().comet.harvestedAt = 1e9;
     const bolt = (x, y, tx, ty, friendly, speed) => {
       const a = Math.atan2(ty - y, tx - x);
       return { x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, friendly, life: 1.1 };
     };
     game.bolts = [
-      bolt(sx + 60, sy - 42, sx + 335, sy - 165, true, 760),
-      bolt(sx + 130, sy - 74, sx + 335, sy - 165, true, 760),
-      bolt(sx + 205, sy - 108, sx + 335, sy - 165, true, 760),
-      bolt(sx + 280, sy - 138, sx, sy, false, 520),
-      bolt(sx + 400, sy + 42, sx, sy, false, 520),
-      bolt(sx - 185, sy - 152, sx, sy, false, 520),
+      bolt(sx + 80, sy - 14, sx + 355, sy - 35, true, 760),
+      bolt(sx + 175, sy - 22, sx + 355, sy - 35, true, 760),
+      bolt(sx + 272, sy - 30, sx + 355, sy - 35, true, 760),
+      bolt(sx + 300, sy - 28, sx, sy, false, 520),
+      bolt(sx + 88, sy + 168, sx, sy, false, 520),
+      bolt(sx - 228, sy - 142, sx, sy, false, 520),
     ];
-    burst(sx + 335, sy - 165, '#ff7d9c', 26, 190);
+    burst(sx + 355, sy - 35, '#ff7d9c', 44, 230);
     burst(sx, sy, '#ff7d9c', 18, 170);
     burst(rocks.x, rocks.y, '#ffb37d', 16, 140);
     game.floaters.push(
-      { x: sx - 120, y: sy + 95, text: '+35 credits salvage', color: '#ffd97a', life: 1.7 },
+      { x: sx - 60, y: sy + 92, text: '☠ TAM “Widow-Maker” DOWN · +170 cr BOUNTY', color: '#ffd97a', life: 1.7 },
       { x: moon.x, y: moon.y - moon.radius - 30, text: '✦ CHARTED', color: '#7dffd4', life: 1.7 },
     );
     game.scanPulse = { x: sx, y: sy, r: 130, max: 920, found: 2 };
     game.log = [
-      { sol: 14, title: 'Rogue drone down', detail: '+35 credits of warm salvage', tone: 'good' },
+      { sol: 14, title: 'TAM “Widow-Maker” down', detail: '+170 credits bounty claimed', tone: 'good' },
+      { sol: 14, title: 'Comet Isolde intercepted', detail: '+18 supplies, +6 data from comet ice', tone: 'good' },
       { sol: 14, title: 'Entered Choir of Ice', detail: 'Frozen harmonics · thin supplies, deep data', tone: 'good' },
       { sol: 13, title: 'Star Key 3 of 5 recovered', detail: 'Relic of the Ember Crown', tone: 'good' },
       { sol: 12, title: 'The Listening Dark', detail: 'Followed the echo, hull scarred', tone: '' },
       { sol: 11, title: 'Survey data sold', detail: '+364 credits — the chart grows', tone: 'good' },
     ];
-    toast('⚠ Rogue drones inbound', 'Guardians of the Ice Choir relic — F fires the pulse cannon.');
+    toast('⚠ ISOLDE “Ice Choir” · bounty 275 cr', 'Ace guardians of the relic — F fires the pulse cannon. Aegis shield ready.');
   } else if (name === 'gate') {
     // The Ninth Approach: five keys aboard, the Gate listening, its
     // guardians named and ranged around the portal.
@@ -967,21 +1047,25 @@ function stageShot(name) {
       if (index % 4 !== 3) site.surveyed = true;
     });
     const ninth = sites.find((site) => site.kind === 'ninth');
+    ninth.x = 2150; ninth.y = 980;
     const relic = sites.find((site) => site.kind === 'relic');
     relic.surveyed = true;
-    relic.x = ninth.x - 460;
-    relic.y = ninth.y - 40;
+    relic.x = ninth.x - 430;
+    relic.y = ninth.y - 60;
     const planet = sites.filter((site) => site.kind === 'planet')
       .sort((a, b) => b.radius - a.radius)[0];
     planet.ringed = true;
-    planet.radius = 72;
-    planet.x = ninth.x - 575;
-    planet.y = ninth.y + 265;
+    planet.radius = 96;
+    planet.x = ninth.x - 640;
+    planet.y = ninth.y + 360;
     const anomaly = sites.find((site) => site.kind === 'anomaly');
-    anomaly.x = ninth.x + 120;
-    anomaly.y = ninth.y + 210;
-    game.ship.x = ninth.x - 305;
-    game.ship.y = ninth.y + 180;
+    sites.filter((site) => ![ninth, relic, planet, anomaly].includes(site))
+      .forEach((site, i) => { site.x = 350 + i * 215; site.y = 2220; });
+    anomaly.x = ninth.x + 40;
+    anomaly.y = ninth.y + 390;
+    game.ship.x = ninth.x - 310;
+    game.ship.y = ninth.y + 175;
+    ninth.radius = 122;
     game.ship.vx = 42;
     game.ship.vy = -27;
     game.ship.angle = Math.atan2(-88, 135);
@@ -992,14 +1076,18 @@ function stageShot(name) {
     game.hull = 104; game.maxHull = 160;
     game.supplies = 58; game.ore = 9; game.data = 34;
     game.credits = 1475; game.sol = 19; game.cargoCap = 90;
-    game.upgrades = { engine: 3, scanner: 3, tanks: 3, plating: 2, cargo: 2, laser: 2 };
+    game.upgrades = { engine: 3, scanner: 3, tanks: 3, plating: 2, cargo: 2, laser: 2, aegis: 3, tractor: 2 };
     const sx = game.ship.x, sy = game.ship.y;
     const aimAt = (x, y) => Math.atan2(sy - y, sx - x);
     game.drones = [
-      { x: ninth.x - 520, y: ninth.y - 170, vx: -35, vy: 40, angle: aimAt(ninth.x - 520, ninth.y - 170), hp: 7, seed: 0.9, fireTimer: 1.2 },
-      { x: ninth.x + 250, y: ninth.y + 120, vx: -50, vy: 25, angle: aimAt(ninth.x + 250, ninth.y + 120), hp: 8, seed: 2.2, fireTimer: 1.5 },
-      { x: sx - 270, y: sy - 60, vx: 60, vy: 35, angle: aimAt(sx - 270, sy - 60), hp: 7, seed: 5.1, fireTimer: 1.4 },
+      { x: sx - 280, y: sy - 135, vx: -35, vy: 40, angle: aimAt(sx - 280, sy - 135), hp: 6, hpMax: 10, seed: 0.9, fireTimer: 1.2, name: 'CASSIAN “Gatekeeper”', bounty: 320 },
+      { x: sx + 415, y: sy + 30, vx: -50, vy: 25, angle: aimAt(sx + 415, sy + 30), hp: 8, hpMax: 11, seed: 2.2, fireTimer: 1.5, name: 'THE NINTH WARDEN', bounty: 500 },
+      { x: sx - 350, y: sy + 55, vx: 60, vy: 35, angle: aimAt(sx - 350, sy + 55), hp: 7, hpMax: 9, seed: 5.1, fireTimer: 1.4, name: 'ESME “Star-Key Hunter”', bounty: 285 },
     ];
+    sector().squalls[0].x = sx - 10; sector().squalls[0].y = sy + 165;
+    sector().squalls[0].angle = -0.35; sector().squalls[0].r = 360;
+    sector().comet.x = sx - 335; sector().comet.y = sy - 215;
+    sector().comet.vx = 85; sector().comet.vy = 14; sector().comet.harvestedAt = 1e9;
     const bolt = (x, y, tx, ty, friendly, speed) => {
       const a = Math.atan2(ty - y, tx - x);
       return { x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, friendly, life: 1.1 };
@@ -1012,17 +1100,18 @@ function stageShot(name) {
     ];
     burst(ninth.x, ninth.y, '#ffe97d', 42, 230);
     burst(relic.x, relic.y, '#ffe97d', 30, 190);
-    burst(ninth.x + 250, ninth.y + 120, '#ff7d9c', 20, 180);
+    burst(sx + 415, sy + 30, '#ff7d9c', 36, 210);
     game.floaters.push(
-      { x: sx - 40, y: sy + 105, text: '+35 credits salvage', color: '#ffd97a', life: 1.7 },
+      { x: sx - 10, y: sy + 115, text: '◆ 5/5 STAR KEYS · GATE OPENING', color: '#ffe97d', life: 1.7 },
+      { x: sx + 10, y: sy - 78, text: '⬡ AEGIS BLOCKED THE BOLT', color: '#7dffd4', life: 1.7 },
     );
     game.log = [
       { sol: 19, title: 'Star Key 5 of 5 recovered', detail: 'Relic of the Ninth Cartographer', tone: 'good' },
       { sol: 18, title: 'Entered The Ninth Approach', detail: 'The charts end here · the Gate is listening', tone: 'good' },
-      { sol: 18, title: 'Rogue drone down', detail: '+35 credits of warm salvage', tone: 'good' },
+      { sol: 18, title: 'NOCT “Folded Hour” down', detail: '+355 credits bounty claimed', tone: 'good' },
       { sol: 17, title: 'Deep Scanner rank 3', detail: '+130 scan range per rank', tone: 'good' },
     ];
-    toast('◆ Star Key 5 of 5', 'All five keys sing together. Enter the Ninth Gate.');
+    toast('◆ Star Key 5 of 5 — THE NINTH WARDEN objects', 'Bounty 500 cr. All five keys sing. Enter the Gate.');
   } else if (name === 'cover') {
     const sites = sector().sites;
     for (const site of sites) site.discovered = true;
@@ -1102,12 +1191,12 @@ function stageShot(name) {
     game.hull = 88; game.maxHull = 130;
     game.supplies = 41;
     game.ore = 24; game.data = 31; game.credits = 1180; game.sol = 12;
-    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 2, laser: 1 };
+    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 2, laser: 1, aegis: 1, tractor: 2 };
     game.cargoCap = 90;
     game.log = [
       { sol: 12, title: 'Survey data sold', detail: '+403 credits — the chart grows', tone: 'good' },
       { sol: 11, title: 'Star Key 2 of 5 recovered', detail: 'Relic of the Vesper Bell', tone: 'good' },
-      { sol: 11, title: 'Rogue drone down', detail: '+35 credits of warm salvage', tone: 'good' },
+      { sol: 11, title: 'KADE “Ember Jackal” down', detail: '+195 credits bounty claimed', tone: 'good' },
       { sol: 10, title: 'Entered The Ember Shoals', detail: 'Hot dust, bright rocks', tone: 'good' },
     ];
     dockAt(station);
@@ -1117,7 +1206,7 @@ function stageShot(name) {
     completeSectorsBefore(3);
     game.keys = 3;
     sector().sites.forEach((site, index) => {
-      if (index % 6 !== 5) site.discovered = true;
+      site.discovered = true;
       if (index % 2 === 0) site.surveyed = true;
     });
     game.ship.x = WORLD.width / 2 - 240;
@@ -1128,7 +1217,7 @@ function stageShot(name) {
     game.supplies = 63;
     game.ore = 12; game.data = 27; game.credits = 1020; game.sol = 15;
     game.cargoCap = 65;
-    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 1, laser: 2 };
+    game.upgrades = { engine: 2, scanner: 2, tanks: 2, plating: 1, cargo: 1, laser: 2, aegis: 2, tractor: 1 };
     game.log = [
       { sol: 15, title: 'Entered Choir of Ice', detail: 'Frozen harmonics · thin supplies, deep data', tone: 'good' },
       { sol: 14, title: 'Star Key 3 of 5 recovered', detail: 'Relic of the Ember Crown', tone: 'good' },
@@ -1139,6 +1228,11 @@ function stageShot(name) {
     renderChartLegend(game);
     drawChart(chartCtx, game);
     showOverlay('overlay-chart');
+  }
+  if (name === 'combat' || name === 'gate' || name === 'cover' || name === 'survey') {
+    game.paused = true;
+    game.ship.shieldReady = game.upgrades.aegis > 0;
+    setPrompt('<kbd>F</kbd> pulse cannon · <kbd>Q</kbd> scan · <kbd>G</kbd> autopilot · <kbd>E</kbd> interact · <kbd>M</kbd> chart');
   }
   game.camera = makeCamera(canvas, game.ship);
   renderLog(game);
